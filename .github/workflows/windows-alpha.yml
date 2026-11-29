@@ -20,6 +20,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check:publication --tree HEAD
       - run: bun run typecheck
+      - name: Install Tesseract for source tests
+        shell: pwsh
+        run: |
+          choco install tesseract --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\Tesseract-OCR" >> $env:GITHUB_PATH
       - run: bun test
       - run: bun run check
         working-directory: apps/desktop
@@ -28,6 +34,24 @@ jobs:
       - name: Build Tauri NSIS installer
         run: bun run tauri build --ci --no-sign --bundles nsis -- --locked
         working-directory: apps/desktop
+      - name: Smoke-test the installed tutor
+        shell: pwsh
+        run: |
+          $installer = Get-Item 'apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe'
+          $destination = Join-Path $env:RUNNER_TEMP 'sage-install'
+          $result = Start-Process $installer.FullName -ArgumentList '/S', "/D=$destination" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'NSIS install failed' }
+          $env:SAGE_HOME = Join-Path $env:RUNNER_TEMP 'sage-installed-smoke'
+          $env:PI_CODING_AGENT_DIR = Join-Path $env:SAGE_HOME 'agent'
+          $env:SAGE_PI_AUTH = Join-Path $env:PI_CODING_AGENT_DIR 'auth.json'
+          $env:PI_OFFLINE = '1'
+          if (!(Test-Path (Join-Path $destination 'Sage.exe')) -and !(Test-Path (Join-Path $destination 'sage-desktop.exe'))) {
+            throw 'The installed desktop executable is missing'
+          }
+          $output = & (Join-Path $destination 'bun.exe') (Join-Path $destination 'tutor/sage.ts') --smoke
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch '^ok') { throw 'The installed tutor did not start offline' }
+          $uninstall = Start-Process (Join-Path $destination 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw 'NSIS uninstall failed' }
       - name: Write installer checksum
         shell: pwsh
         run: |
