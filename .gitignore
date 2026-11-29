@@ -1,0 +1,88 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+*.log
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.example
+
+# caches and local Sage runtime data
+.eslintcache
+.cache
+*.tsbuildinfo
+/.learn/
+/.sage/
+**/auth.json
+**/auth.json.*
+**/sessions/
+**/study-sessions/
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.db-wal
+**/*.db-shm
+**/brain.md
+!/brain.md
+**/tutor.lock
+**/models-store.json
+**/settings.json
+**/keybindings.json
+**/session*.jsonl
+.pi/
+.claude/
+.impeccable/
+/prompt.md
+.feynman/
+.codex/
+.obsidian/
+/_learning/
+/notes/
+/papers/
+outputs/.plans/
+outputs/.drafts/
+outputs/start.md
+/docs/plans/
+/data/
+/backups/
+/exports/
+*.backup.json
+*.private-records.json
+
+# personal sources, research notes and session scratchpads
+/sources/
+/specs/
+/learning-research/
+/learning-science/
+update.md
+update-simplified.md
+prose-optimization.json
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (MacOS) folder config
+.DS_Store
+eval/*.failures.txt
+
+# real pasted transcripts used by a local test (publisher text; not committed)
+packages/sources/test/fixtures/local/
+
+# the desktop app's dev sidecar bundle (apps/desktop/src-tauri/src/lib.rs)
+apps/sage/sage.min.js
+apps/sage/worker.js

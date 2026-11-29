@@ -1,0 +1,22 @@
+{
+  "name": "sage",
+  "version": "0.4.0",
+  "type": "module",
+  "description": "A local-first, evidence-grounded AI tutor",
+  "license": "MIT",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "eval": "bun packages/eval/src/run.ts",
+    "eval:smoke": "bun test packages/eval",
+    "check:publication": "bun scripts/check-publication.ts",
+    "sage": "bun apps/cli/src/sage.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.2",
+    "@types/node": "26.6.5",
+    "typescript": "5.9.3"
+  }
+}

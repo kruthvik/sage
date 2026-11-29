@@ -1,0 +1,165 @@
+// The Pi record reducer: streaming reconstruction, tool runs, dialogs and the lesson widget.
+import { expect, test } from "vitest";
+import { store } from "./lib/store.svelte.ts";
+
+const feed = (...rs: object[]) => rs.forEach(r => store.pi.receive(JSON.stringify(r)));
+
+test("rebuilds a streamed assistant message, then keeps the final one", () => {
+  feed(
+    { type: "agent_start" },
+    { type: "message_start", message: { role: "assistant", content: [] } },
+    { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } },
+    { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hel" } },
+    { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "lo" } },
+  );
+  expect(store.busy).toBe(true);
+  expect(store.live?.content[0].text).toBe("Hello");
+  feed({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 1, id: "t1", toolName: "bash" } },
+    { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "ls" } });
+  expect(store.tools.t1?.running).toBe(true);
+  feed({ type: "tool_execution_end", toolCallId: "t1", toolName: "bash", result: { content: [{ type: "text", text: "a.txt" }] }, isError: false },
+    { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Hello!" }] } },
+    { type: "agent_settled", aborted: false });
+  expect(store.tools.t1?.running).toBe(false);
+  expect(store.live).toBeNull();
+  expect(store.messages.at(-1)?.content[0].text).toBe("Hello!");
+  expect(store.busy).toBe(false);
+});
+
+test("dialogs queue until answered; the lesson widget becomes the lesson view", () => {
+  feed({ type: "extension_ui_request", id: "u1", method: "select", title: "Pick", options: ["a", "b"] },
+    { type: "extension_ui_request", id: "u2", method: "setWidget", widgetKey: "sage-lesson", widgetLines: [JSON.stringify({ lesson: { topic: "Limits", nodes: [] }, due: [], sources: [], home: "/h" })] },
+    { type: "extension_ui_request", id: "u3", method: "setStatus", statusKey: "k", statusText: "drawing" });
+  expect(store.dialogs.map(d => d.options)).toEqual([["a", "b"]]);
+  expect(store.lesson?.lesson.topic).toBe("Limits");
+  expect(store.home).toBe("/h");
+  expect(store.statuses.k).toBe("drawing");
+  feed({ type: "extension_ui_request", id: "u4", method: "setStatus", statusKey: "k" });
+  expect(store.statuses.k).toBeUndefined();
+});
+
+test("address bar: URLs pass, bare domains get https, other text becomes a search", async () => {
+  const { toUrl } = await import("./lib/browser.svelte.ts");
+  expect(toUrl("http://a.b/c")).toBe("http://a.b/c");
+  expect(toUrl("khanacademy.org/math")).toBe("https://khanacademy.org/math");
+  expect(toUrl("chain rule proof")).toBe("https://duckduckgo.com/?q=chain%20rule%20proof");
+});
+
+test("a sage-browser widget opens a tab and shows the pane", async () => {
+  const { browser } = await import("./lib/browser.svelte.ts");
+  store.pi.receive(JSON.stringify({ type: "extension_ui_request", id: "w", method: "setWidget", widgetKey: "sage-browser", widgetLines: [JSON.stringify({ title: "Docs", url: "https://example.com" })] }));
+  await new Promise(r => setTimeout(r, 0));
+  expect(browser.current?.title).toBe("Docs");
+  expect(browser.visible).toBe(true);
+});
+
+test("a tutor question waits behind Start; its follow-up and intake dialogs do not", () => {
+  store.dialogs.length = 0;
+  feed({ type: "tool_execution_start", toolCallId: "q1", toolName: "quiz", args: {} },
+    { type: "extension_ui_request", id: "h1", method: "select", title: "Which entry?", options: ["Dr", "Cr"] });
+  expect(store.dialogs.at(-1)?.held).toBe(true);
+  store.dialogs.shift();
+  feed({ type: "extension_ui_request", id: "h2", method: "input", title: "Why? And how sure are you?" }); // same quiz call
+  expect(store.dialogs.at(-1)?.held).toBe(false);
+  feed({ type: "tool_execution_end", toolCallId: "q1", toolName: "quiz", result: {}, isError: false });
+  store.dialogs.length = 0;
+  feed({ type: "extension_ui_request", id: "h3", method: "input", title: "What do you want to learn?" }); // /learn intake: no tool running
+  expect(store.dialogs.at(-1)?.held).toBe(false);
+  store.prefs.holdQuestions = false;
+  feed({ type: "tool_execution_start", toolCallId: "q2", toolName: "ask_question", args: {} },
+    { type: "extension_ui_request", id: "h4", method: "editor", title: "Explain accruals" });
+  expect(store.dialogs.at(-1)?.held).toBe(false);
+  store.prefs.holdQuestions = true; store.dialogs.length = 0;
+});
+
+test("markdown: callouts get their own block; hidden source notes never show", async () => {
+  const { md } = await import("./lib/md.ts");
+  const html = md("> [!IMPORTANT]\n> Assets = Liabilities + Equity\n\nAccruals match revenue to its period. <!-- src: ch4.pdf p.12 -->");
+  expect(html).toContain('<blockquote class="callout important">');
+  expect(html).not.toContain("[!IMPORTANT]");
+  expect(html).not.toContain("ch4.pdf");
+  expect(md("still streaming <!-- src: ch4")).not.toContain("ch4"); // an unfinished comment mid-stream stays hidden too
+});
+
+test("markdown: tables scroll in their own wrapper; headings, rules and task lists come through", async () => {
+  const { md } = await import("./lib/md.ts");
+  const html = md("## Accruals\n### Accrued expenses\n| Dr | Cr |\n|---|---|\n| Wages expense | Wages payable |\n\n---\n- [x] read\n- [ ] practise");
+  expect(html).toContain("<h2");
+  expect(html).toContain("<h3");
+  expect(html).toContain('<div class="table"><table>');
+  expect(html).toContain("</table></div>");
+  expect(html).toContain("<hr");
+  expect(html).toContain('type="checkbox"');
+});
+
+test("a graded answer shows a verdict; a silent test answer does not", () => {
+  store.verdict = null; store.prefs.showVerdict = true; // opt-in since questions became inline
+  feed({ type: "tool_execution_start", toolCallId: "v1", toolName: "quiz", args: {} },
+    { type: "tool_execution_end", toolCallId: "v1", toolName: "quiz", result: { content: [], details: { verdict: { right: true, score: 100, label: "correct" } } }, isError: false });
+  expect(store.verdict).toMatchObject({ right: true, label: "correct" });
+  store.verdict = null;
+  feed({ type: "tool_execution_end", toolCallId: "v2", toolName: "ask_question", result: { content: [{ type: "text", text: "Final test answer recorded." }] }, isError: false });
+  expect(store.verdict).toBeNull();
+});
+
+test("while a question waits, messages go to Sage on the side; Start waits for the answer", async () => {
+  const sent: any[] = [];
+  const realCall = store.pi.call.bind(store.pi);
+  const realSend = store.pi.send.bind(store.pi);
+  store.pi.call = (async (c: any) => { sent.push(c); return {}; }) as any;
+  store.pi.send = (async () => {}) as any;
+  store.status = { state: "ready" } as any;
+  store.side = [];
+  feed({ type: "tool_execution_start", toolCallId: "q9", toolName: "quiz", args: {} },
+    { type: "extension_ui_request", id: "d9", method: "select", title: "Cash sale?", options: ["Dr Cash", "Cr Cash"] });
+  await store.send("what does Dr mean?");
+  expect(sent.at(-1).message).toMatch(/^\/sage-side \{/);
+  expect(JSON.parse(sent.at(-1).message.slice(11))).toMatchObject({ q: "what does Dr mean?", pending: "Cash sale?\n1. Dr Cash\n2. Cr Cash" });
+  expect(store.sideBusy).toBe(true);
+  feed({ type: "extension_ui_request", id: "w", method: "setWidget", widgetKey: "sage-side", widgetLines: [JSON.stringify({ id: store.side[0]!.id, a: "Debit: the left side." })] });
+  expect(store.sideBusy).toBe(false);
+  expect(store.side[0]!.a).toBe("Debit: the left side.");
+  expect(store.dialogs[0]!.tool).toBe("q9"); // the card shows inside the reply that asked it
+  store.answer(store.dialogs[0]!, { value: "Dr Cash" });
+  expect(store.side).toHaveLength(1); // still on screen until the tutor has it as a chat message
+  feed({ type: "message_end", message: { role: "custom", customType: "sage-side", display: false, content: "…", details: { q: "what does Dr mean?", a: "Debit: the left side." } } });
+  expect(store.side).toHaveLength(0);
+  store.pi.call = realCall; store.pi.send = realSend;
+});
+
+test("a question under a whiteboard goes to Sage with the reply and the step; the answer lands on that board", async () => {
+  const sent: any[] = [];
+  const realCall = store.pi.call.bind(store.pi);
+  store.pi.call = (async (c: any) => { sent.push(c); return {}; }) as any;
+  store.walk("k1", "Slope is rise over run.");
+  store.askBoard("k1", "  ", "x"); // empty: nothing sent
+  store.askBoard("k1", "why rise?", "Slope: look here");
+  expect(sent).toHaveLength(2);
+  expect(JSON.parse(sent[1].message.slice("/sage-board-ask ".length))).toMatchObject({ q: "why rise?", text: "Slope is rise over run.", at: "Slope: look here" });
+  const ask = store.boards.k1!.asks[0]!;
+  expect(ask.a).toBeUndefined();
+  feed({ type: "extension_ui_request", id: "w", method: "setWidget", widgetKey: "sage-board-ask", widgetLines: [JSON.stringify({ id: ask.id, a: "It goes up." })] });
+  expect(store.boards.k1!.asks[0]!.a).toBe("It goes up.");
+  store.pi.call = realCall;
+});
+
+test("an activity's page waits for Start; a sign-in prompt is marked for Settings", async () => {
+  const { browser } = await import("./lib/browser.svelte.ts");
+  const opened: any[] = [];
+  const realOpen = browser.open.bind(browser);
+  browser.open = (async (p: any) => { opened.push(p); }) as any;
+  store.dialogs = []; store.prefs.holdQuestions = true;
+  feed({ type: "tool_execution_start", toolCallId: "a1", toolName: "activity", args: {} },
+    { type: "extension_ui_request", id: "pw", method: "setWidget", widgetKey: "sage-browser", widgetLines: [JSON.stringify({ title: "Order", file: "x.html" })] },
+    { type: "extension_ui_request", id: "da", method: "editor", title: "Put them in order" });
+  expect(opened).toHaveLength(0);
+  const d = store.dialogs.find(x => x.id === "da")!;
+  expect(d).toMatchObject({ held: true, tool: "a1", page: { title: "Order" } });
+  store.startQuestion(d);
+  expect(opened).toMatchObject([{ title: "Order" }]);
+  feed({ type: "extension_ui_request", id: "li", method: "input", title: "Sign in · Anthropic: Paste the code" });
+  expect(store.dialogs.find(x => x.id === "li")).toMatchObject({ auth: true, ask: false });
+  feed({ type: "extension_ui_request", id: "wa", method: "setWidget", widgetKey: "sage-auth", widgetLines: [JSON.stringify({ providers: [], busy: "", step: {} })] });
+  expect(store.dialogs.some(x => x.auth)).toBe(false); // a finished sign-in leaves no prompt behind
+  browser.open = realOpen; store.dialogs = [];
+});

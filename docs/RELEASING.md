@@ -1,0 +1,42 @@
+# Windows alpha release checklist
+
+Run **Actions → Windows alpha installer** on `main` or the release commit. The workflow tests the source, builds the Tauri installer, and uploads the installer and SHA-256 checksum. It does not publish a release.
+
+For a manual build, use a clean checkout on Windows x64. Do not use an environment with personal files, provider credentials, or Pi sessions.
+
+## Check the source
+
+From the repository root:
+
+```sh
+bun install --frozen-lockfile
+bun run check:publication --tree HEAD
+bun run typecheck
+bun test
+cd apps/desktop
+bun run check
+bun run test
+cargo check --manifest-path src-tauri/Cargo.toml --locked
+```
+
+Run `bun run check:publication` from the root to check staged changes before a commit. The check detects known patterns. It does not verify Git author metadata, older commits, images, arbitrary secrets, or binaries.
+
+Review all files in the candidate snapshot. Review the names, email addresses, and contents of any commits that the push would expose. Do not publish local prompts, sessions, credentials, logs, or development artifacts. Existing public branches and tags stay public even if the next release uses a clean branch.
+
+## Build and test the installer
+
+From `apps/desktop`:
+
+```sh
+bun run tauri build --ci --no-sign --bundles nsis -- --locked
+```
+
+Find the installer under `apps/desktop/src-tauri/target/release/bundle/nsis/`. The sidecar build copies only the tutor files listed in `apps/desktop/scripts/sidecar.ts` and installs its dependencies in a temporary folder.
+
+Inspect the bundled files before upload. Install on a fresh Windows x64 machine without Bun or Pi. Verify that Sage opens, starts the tutor, and creates an empty session list. Test sign-in, one tutoring exchange, restart, and uninstall with a disposable account. Disclose any signing or SmartScreen limits.
+
+## Publish
+
+Create a draft GitHub Release from the vetted commit. Use an alpha tag such as `v0.4.0-alpha.1`. Attach only the tested Windows x64 installer and its SHA-256 checksum. Mark the release as a pre-release. In the release notes, state the supported platform and known limits.
+
+After publication, open **Releases** without signing in. Check that the installer is visible under **Assets**. Download it and compare its SHA-256 checksum with the published checksum.

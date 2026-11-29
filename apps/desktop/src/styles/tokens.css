@@ -1,0 +1,31 @@
+/* Default theme "Sage": Bauhaus print. Warm newsprint paper, ink black, and the three primaries used sparingly:
+   blue = the accent (links, focus, correct), red = blocking and wrong, yellow = highlights and "partly". Black carries
+   the structure and the primary action. A theme is this token set (light + dark) plus an optional font. Severity and
+   dimension states are always paired with text and a glyph in the components, never colour alone. */
+:root {
+  color-scheme: light dark;
+  --paper: #f4efe3; --surface: #fbf8f1; --side: #ece5d5; --bubble: #e8e0cc; --ink: #1c1b18; --muted: #5f5a4f; --line: #d8cfba;
+  --accent: #1f4fa0; --on-accent: #ffffff; --accent-hover: #173d7d; --accent-soft: #e1e7f1;
+  --block: #b8321e; --block-soft: #f5ddd4; --prec: #855c00; --prec-soft: #f5e6bd; --polish: #5f5a4f; --polish-soft: #ebe4d3;
+  --primary: var(--ink); --on-primary: var(--paper); --sun: #e8ae17;
+  --lift: 3px 3px 0 var(--ink);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 -.5'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --display: Bahnschrift, "DIN Alternate", "Futura", "Century Gothic", "Segoe UI Variable Display", system-ui, sans-serif;
+  --reading: "Sitka Text", "Source Serif 4", Charter, "Iowan Old Style", Georgia, serif; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --r: .375rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    --paper: #161513; --surface: #1e1d1a; --side: #121110; --bubble: #2a2823; --ink: #ece6d8; --muted: #a59f92; --line: #34312b;
+    --accent: #8fb0ea; --on-accent: #0f1a2e; --accent-hover: #aac4f0; --accent-soft: #1f2a3d;
+    --block: #f08a73; --block-soft: #3d221c; --prec: #f0c34a; --prec-soft: #3a3020; --polish: #bdb7aa; --polish-soft: #26241f;
+    --sun: #f0c34a; --lift: 3px 3px 0 #000;
+  }
+}
+:root[data-mode="dark"] {
+  --paper: #161513; --surface: #1e1d1a; --side: #121110; --bubble: #2a2823; --ink: #ece6d8; --muted: #a59f92; --line: #34312b;
+  --accent: #8fb0ea; --on-accent: #0f1a2e; --accent-hover: #aac4f0; --accent-soft: #1f2a3d;
+  --block: #f08a73; --block-soft: #3d221c; --prec: #f0c34a; --prec-soft: #3a3020; --polish: #bdb7aa; --polish-soft: #26241f;
+  --sun: #f0c34a; --lift: 3px 3px 0 #000;
+}

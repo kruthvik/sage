@@ -1,0 +1,46 @@
+name: Windows alpha installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun run check:publication --tree HEAD
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run check
+        working-directory: apps/desktop
+      - run: bun run test
+        working-directory: apps/desktop
+      - name: Build Tauri NSIS installer
+        run: bun run tauri build --ci --no-sign --bundles nsis -- --locked
+        working-directory: apps/desktop
+      - name: Write installer checksum
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*_x64-setup.exe')
+          if ($files.Count -ne 1) { throw 'Expected one Windows x64 installer' }
+          $file = $files[0]
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+          "$hash  $($file.Name)" | Set-Content -Encoding ascii (Join-Path $file.DirectoryName SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sage-windows-x64
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,8 @@
+{
+  "name": "@sage/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "katex": "0.16.22"
+  }
+}

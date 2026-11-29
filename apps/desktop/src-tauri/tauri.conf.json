@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Sage",
+  "version": "0.4.0",
+  "identifier": "dev.sage.desktop",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "bun run build:sidecar && bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "title": "Sage", "width": 1280, "height": 840, "minWidth": 720, "minHeight": 520, "backgroundColor": "#f6f3ed", "dragDropEnabled": true, "decorations": false, "resizable": true, "shadow": true, "maximized": true }
+    ],
+    "security": {
+      "assetProtocol": { "enable": true, "scope": ["$HOME/.sage/study/**"] },
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost asset: http://asset.localhost https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; frame-src 'self' blob: asset: http://asset.localhost https: http:; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "windows": { "nsis": { "compression": "zlib" } },
+    "externalBin": ["binaries/bun"],
+    "resources": { "sidecar/tutor/": "tutor/" },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.icns"]
+  }
+}

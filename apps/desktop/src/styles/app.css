@@ -1,0 +1,127 @@
+/* App-wide base on the theme tokens. v3 rules: plain labels, one primary action per surface, no pressure animations.
+   Design: Swiss/Bauhaus print. Flush-left type on a quiet grid, hairline rules, ink for structure, one primary colour
+   per meaning, small radii, flat surfaces. Floating things (menus, the question dock, toasts) get a hard "print" offset. */
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: var(--text-size, 15px)/1.55 var(--font); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+/* Newsprint grain: a faint fixed speckle over the whole window. It never takes clicks. */
+body::after { content: ""; position: fixed; inset: 0; z-index: 1000; pointer-events: none; background-image: var(--grain, none); opacity: .4; }
+#app { height: 100%; }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 .5rem; font-family: var(--display); font-weight: 600; letter-spacing: -.005em; }
+h1 { font-size: 1.6rem; } h2 { font-size: 1.1rem; } h3 { font-size: .95rem; }
+p { margin: .4rem 0 .8rem; }
+a { color: var(--accent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+::selection { background: color-mix(in srgb, var(--sun) 45%, transparent); color: var(--ink); }
+button, .btn {
+  font: inherit; font-weight: 500; padding: .42rem .85rem; border: 1px solid var(--line); border-radius: var(--r, .375rem);
+  background: var(--surface); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; gap: .4rem; align-items: center;
+  transition: background-color .12s, border-color .12s, color .12s, transform .08s;
+}
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+button.primary { background: var(--primary, var(--accent)); color: var(--on-primary, var(--on-accent)); border-color: var(--primary, var(--accent)); }
+button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.quiet { border-color: transparent; background: transparent; font-weight: 500; }
+button.danger { color: var(--block); }
+button.danger:hover:not(:disabled) { border-color: var(--block); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Panels that take focus for keyboard use (tabindex="-1") are not controls: no ring around the whole panel. */
+[tabindex="-1"]:focus-visible { outline: none; }
+input[type=text], input[type=number], input[type=url], input[type=password], input:not([type]), textarea, select {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r, .375rem); padding: .5rem .7rem; width: 100%;
+  transition: border-color .12s;
+}
+:where(input, textarea, select):hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--line)); }
+/* Text fields and dropdowns count as focus-visible on a click, so the global ring drew a blue outline. Focus only
+   deepens the hairline. (Plain selectors: a :where() rule loses to :focus-visible above.) */
+input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; border-color: color-mix(in srgb, var(--ink) 45%, var(--line)); }
+/* Dropdowns: no native arrow (it ignores the theme); a drawn chevron in the muted colour, and themed options. */
+select {
+  appearance: none; cursor: pointer; padding-right: 2rem; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 1.05rem) 52%, calc(100% - .75rem) 52%; background-size: .32rem .32rem; background-repeat: no-repeat;
+}
+select option { background: var(--surface); color: var(--ink); }
+input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(--primary, var(--accent)); }
+textarea { resize: vertical; }
+label { font-weight: 600; }
+fieldset { border: 1px solid var(--line); border-radius: var(--r, .375rem); padding: .6rem .9rem .8rem; margin: 0 0 1rem; }
+legend { font-weight: 700; padding: 0 .3rem; }
+.check { display: flex; gap: .55rem; align-items: flex-start; font-weight: 500; padding: .15rem 0; }
+.check input { margin-top: .3rem; }
+kbd { font: 600 .72rem var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: .2rem; padding: 0 .3rem; color: var(--muted); background: var(--paper); }
+.muted { color: var(--muted); } .small { font-size: .85rem; } .tiny { font-size: .75rem; }
+/* The small-caps label of Swiss posters: section names, panel headings. */
+.eyebrow { font: 600 .7rem/1.2 var(--display); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); }
+.card { border: 1px solid var(--line); border-radius: calc(var(--r, .375rem) * 1.6); background: var(--surface); padding: 1rem; }
+.row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.spacer { flex: 1; }
+.stack > * + * { margin-top: .75rem; }
+.tag { display: inline-block; font: 600 .68rem/1.5 var(--display); text-transform: uppercase; letter-spacing: .08em; padding: .05rem .45rem; border: 1px solid var(--line); border-radius: .2rem; color: var(--muted); }
+.page { max-width: 58rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+/* Markdown from the tutor: a readable document, not chat text. Headings mark each sub-lesson. */
+.prose { line-height: var(--lh, 1.6); overflow-wrap: anywhere; }
+/* Sage's replies: the reading font (Settings → Sage's replies) at a slightly larger size, roomy lines. */
+.assistant > .prose { font-family: var(--reading, var(--font)); font-size: 1.07em; line-height: var(--lh, 1.7); }
+.assistant > .prose :where(h1, h2, h3) { font-family: var(--display); color: var(--ink); letter-spacing: -.005em; font-weight: 600; }
+.assistant > .prose h2 { border-bottom: none; padding-bottom: 0; font-size: 1.3em; }
+/* A small red square before each sub-lesson heading: the Bauhaus marker. */
+.assistant > .prose h2::before { content: ""; display: inline-block; width: .5em; height: .5em; margin-right: .5em; vertical-align: .12em; background: var(--block); }
+.assistant > .prose h3 { font-size: 1.1em; color: var(--accent); }
+.assistant > .prose th { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.prose > :first-child { margin-top: 0; }
+.prose :where(p, ul, ol) { margin: .45rem 0 .75rem; }
+.prose :where(h1, h2, h3, h4) { line-height: 1.3; margin: 1.4rem 0 .5rem; font-weight: 700; letter-spacing: -.005em; }
+.prose h1 { font-size: 1.55em; }
+.prose h2 { font-size: 1.3em; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+.prose h3 { font-size: 1.12em; color: var(--accent); }
+.prose h4 { font: 600 .78em/1.3 var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.prose :where(ul, ol) { padding-left: 1.4rem; }
+.prose li { margin: .2rem 0; } .prose li > :where(ul, ol) { margin: .2rem 0; }
+.prose li::marker { color: var(--muted); }
+.prose ol > li::marker { font-family: var(--display); font-weight: 600; color: var(--ink); }
+.prose ul:has(> li > input[type=checkbox]) { list-style: none; padding-left: .3rem; }
+.prose strong { font-weight: 700; } .prose em { font-style: italic; } .prose del { color: var(--muted); }
+.prose mark { background: color-mix(in srgb, var(--sun) 40%, transparent); color: inherit; padding: 0 .1em; }
+.prose hr { border: none; height: 2px; width: 3rem; background: var(--ink); margin: 1.6rem 0; }
+.prose blockquote:not(.callout) { margin: .7rem 0; padding: .1rem .9rem; border-left: 2px solid var(--ink); color: var(--muted); font-style: italic; }
+.prose code { font-family: var(--mono); font-size: .86em; background: color-mix(in srgb, var(--line) 50%, transparent); padding: .08em .35em; border-radius: .2rem; }
+.prose pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--ink); padding: .7rem .85rem; border-radius: .2rem; margin: .6rem 0 .9rem; line-height: 1.45; }
+.prose pre code { background: none; padding: 0; font-size: .86em; }
+.prose .table { overflow-x: auto; margin: .6rem 0 .9rem; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.prose table { border-collapse: collapse; width: 100%; font-size: .95em; }
+.prose :where(th, td) { padding: .45rem .7rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.prose th { background: transparent; font: 600 .78em/1.3 var(--display); text-transform: uppercase; letter-spacing: .08em; border-bottom: 1px solid var(--ink); }
+.assistant > .prose th { background: transparent; }
+.prose tr:last-child td { border-bottom: none; }
+.prose tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: .2rem 0; }
+/* Long display maths breaks between terms instead of scrolling sideways (the scrollbar stays only as a last resort). */
+.prose .katex-display > .katex > .katex-html { white-space: normal; }
+.prose .katex-display .base { margin: .15rem 0; }
+/* No sideways scrolling for text: code and tool output wrap, table cells wrap, long words break. */
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose :where(td, th) { overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
+:root[data-reduced-motion] *, :root[data-reduced-motion] *::before { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* GitHub-style callouts from the tutor (md.ts): one load-bearing idea per message. */
+blockquote.callout { border: none; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--r, .375rem) var(--r, .375rem) 0; padding: .6rem .9rem; margin: .9rem 0; color: var(--ink); }
+blockquote.callout.warning, blockquote.callout.caution { border-left-color: var(--sun); background: var(--prec-soft); }
+blockquote.callout > p:first-child { margin-top: 0; } blockquote.callout > p:last-child { margin-bottom: 0; }
+
+
+/* Scrollbars: thin and themed; they only darken while you point at them. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 30%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+::-webkit-scrollbar-thumb:active { background-color: var(--ink); }
+::-webkit-scrollbar-corner { background: transparent; }
+/* The text caret: the theme's accent, so it is easy to find. (Its width follows Windows → Accessibility → Text cursor.) */
+input, textarea, [contenteditable] { caret-color: var(--accent); }
