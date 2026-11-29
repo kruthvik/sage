@@ -22,6 +22,27 @@ async function passFinal(lesson: Lesson, at = new Date()) {
   for (let i = 0; i < RULES[strictnessOf(lesson)].finalQuestions; i++) scoreAttempt(lesson, startAttempt(lesson, "apply", `final ${i}`, "a", undefined, at), 100, false);
   return finishFinal(lesson, at);
 }
+test("reports a newly mastered lesson once, without lesson content", async () => {
+  const { lessonStore } = await import("./lesson.ts");
+  const dir = mkdtempSync(join(home, "completion-"));
+  const store = lessonStore(dir);
+  const events: unknown[][] = [];
+  const ctx = { mode: "rpc", ui: { setWidget: (...args: unknown[]) => events.push(args) } } as unknown as NonNullable<Parameters<typeof store.save>[1]>;
+  const lesson = lessonOf(["Orbits", "Phases"]);
+  store.save(lesson);
+  lesson.nodes[0]!.done = true;
+  store.save(lesson, ctx);
+  lesson.nodes[1]!.done = true;
+  lesson.nodes[1]!.shortTermAt = new Date(0).toISOString();
+  store.save(lesson, ctx);
+  expect(events).toHaveLength(0);
+  lesson.nodes[0]!.shortTermAt = new Date(0).toISOString();
+  store.save(lesson, ctx);
+  store.save(lesson, ctx);
+  store.save({ ...lesson, masteryReported: undefined }, ctx);
+  expect(events).toEqual([["sage-lesson-completed", ["1"]]]);
+});
+
 const att = (over: Partial<Attempt>): Attempt => ({ id: `a${n++}`, node: 0, activity: "recall", question: "q", answer: "a", at: new Date(0).toISOString(), score: 100, ...over });
 
 test("short-term mastery needs 3 independent passes, 2 activity kinds, generation, explanation and a passing latest", async () => {

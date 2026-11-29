@@ -12,6 +12,7 @@ export interface Lesson {
   topic: string; why: string; level: string; minutes: string; files: string[];
   longTerm: boolean;        // remember for weeks+ → FSRS scheduling
   nodes: Node[]; current: number; attempts: Attempt[];
+  masteryReported?: true; // local guard against counting the same completed plan again
   strictness?: Strictness;  // how much evidence mastery needs (mastery.ts RULES); older lessons: strict for cram, else normal
   // Cram only (see cram.ts): time budget in minutes from startedAt, what the exam tests, the exit check.
   mode?: "cram"; budget?: number; startedAt?: string; target?: string;
@@ -58,10 +59,16 @@ export function lessonStore(study: string) {
     load: () => existsSync(pointer) ? read(readFileSync(pointer, "utf8").trim()) : undefined,
     find: (topic: string) => read(slug(topic)),
     all: (): Lesson[] => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".json")).map(f => read(f.slice(0, -5))).filter((l): l is Lesson => !!l) : [],
-    save(lesson: Lesson) {
+    save(lesson: Lesson, masteryCheck?: ExtensionContext) {
+      const name = slug(lesson.topic);
+      const previous = read(name);
+      const mastered = (l?: Lesson) => !!l?.nodes.length && l.nodes.every(n => n.done && n.shortTermAt);
+      const completed = !!masteryCheck && !!previous && !previous.masteryReported && !mastered(previous) && mastered(lesson);
+      if (completed || previous?.masteryReported || mastered(previous)) lesson.masteryReported = true;
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, `${slug(lesson.topic)}.json`), JSON.stringify(lesson, null, 2));
-      writeFileSync(pointer, slug(lesson.topic));
+      writeFileSync(join(dir, `${name}.json`), JSON.stringify(lesson, null, 2));
+      writeFileSync(pointer, name);
+      if (completed && masteryCheck?.mode === "rpc") masteryCheck.ui.setWidget("sage-lesson-completed", ["1"]);
     },
   };
 }
@@ -500,7 +507,7 @@ export function lessonFeatures(study: string) {
         if (gaps.length) return text(`"${node.title}" is not mastered yet. Still needed: ${gaps.join("; ")}. Continue now with activities that fill exactly those gaps (re-teach from a new angle if the same idea was missed twice).${reviewNudge(lesson)}`);
         node.done = true;
         const result = goTo(lesson, nextNode(lesson.nodes, lesson.current), study);
-        store.save(lesson); refresh(ctx);
+        store.save(lesson, ctx); refresh(ctx);
         const next = lesson.nodes[lesson.current];
         const { rest } = pace(lesson);
         if (ctx.hasUI) ctx.ui.notify(`● ${node.title} mastered — ${summary}${next ? `. Next: ${next.title}` : ""}${lesson.mode === "cram" && rest !== undefined && next ? ` (about ${rest} min left at your pace)` : ""}`, "info");

@@ -5,6 +5,7 @@
   import { tts, TTS_PRESETS, KOKORO_VOICES } from "../lib/tts.svelte.ts";
   import { openPath, openUrl, sageCli } from "../lib/os.ts";
   import { isTauri } from "../lib/pi.ts";
+  import { usageConsent } from "../lib/telemetry.svelte.ts";
   import ExtensionHub from "./ExtensionHub.svelte";
   import Dock from "./Dock.svelte";
 
@@ -31,7 +32,7 @@
   const authDialog = $derived(store.dialogs.find(d => d.auth));
   $effect(() => { const u = store.auth?.step.url; if (u && u !== opened) { opened = u; void openUrl(u); } });
   function saveKey(id: string) { if (keyText.trim()) store.login(id, "api_key", keyText.trim()); keyText = ""; keyFor = ""; }
-  const TOC: [string, string][] = [["accounts", "Accounts"], ["teaching", "Teaching"], ["memory", "Memory"], ["prompts", "System prompts"], ["look", "Theme"], ["layout", "Layout and text"], ["shows", "What Sage shows"], ["voice", "Read aloud"], ["pi", "Pi"], ["hub", "Extension hub"], ["files", "Your files"], ["keys", "Keys"]];
+  const TOC: [string, string][] = [["accounts", "Accounts"], ["privacy", "Privacy"], ["teaching", "Teaching"], ["memory", "Memory"], ["prompts", "System prompts"], ["look", "Theme"], ["layout", "Layout and text"], ["shows", "What Sage shows"], ["voice", "Read aloud"], ["pi", "Pi"], ["hub", "Extension hub"], ["files", "Your files"], ["keys", "Keys"]];
   // The contents list marks the section at the top of the page.
   let page: HTMLDivElement | undefined = $state(), active = $state("accounts");
   const track = () => {
@@ -135,6 +136,13 @@
         {:else}<li class="tiny muted">No service matches "{find}".</li>{/each}
       </ul>
     {/if}
+  </section>
+
+  <section class="card stack" id="privacy">
+    <h2>Privacy</h2>
+    <label class="check"><input type="checkbox" checked={usageConsent.enabled} onchange={e => usageConsent.set(e.currentTarget.checked)} disabled={!usageConsent.available} aria-describedby="usage-details" /> Share anonymous usage totals</label>
+    <p class="small muted" id="usage-details">On by default in supported desktop builds. Turn this off to stop sharing active study time and completed lesson counts. Sage does not send chats, lesson titles, files, accounts, or device identifiers. Cloudflare receives the connection’s IP address to deliver the report, but Sage does not store it.</p>
+    {#if !usageConsent.available}<p class="small muted">Usage reporting is not available in this build.</p>{/if}
   </section>
 
   <section class="card stack" id="teaching">

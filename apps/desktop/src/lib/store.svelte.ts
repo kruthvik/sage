@@ -1,6 +1,7 @@
 // All GUI state, built from Pi RPC records (docs: json.md, rpc-extension-ui.md). No Sage-specific protocol: the lesson
 // panel reads the "sage-lesson" widget that apps/sage/sage.ts pushes in RPC mode.
 import { Pi, isTauri, type Rec, type Status } from "./pi.ts";
+import { telemetry, usageConsent } from "./telemetry.svelte.ts";
 import { browser } from "./browser.svelte.ts";
 import { applyLayout, applyTheme, registerTheme, type Theme } from "./themes.ts";
 
@@ -375,6 +376,9 @@ class Store {
           if (this.config?.themes?.some(th => th.id === this.prefs.theme)) { applyTheme(this.prefs.theme); applyLayout(this.prefs); }
         }
         else if (r.widgetKey === "sage-memory") { try { this.memory = JSON.parse(r.widgetLines?.[0] ?? "null"); } catch { /* malformed: keep */ } }
+        else if (r.widgetKey === "sage-lesson-completed") {
+          if (isTauri() && usageConsent.enabled && r.widgetLines?.[0] === "1") telemetry.lessonCompleted();
+        }
         else if (r.widgetKey === "sage-lesson") { try { this.lesson = JSON.parse(r.widgetLines?.[0] ?? "null"); } catch { /* malformed: keep the last view */ } }
         else if (r.widgetLines?.length) this.widgets[r.widgetKey] = r.widgetLines; else delete this.widgets[r.widgetKey];
         break;

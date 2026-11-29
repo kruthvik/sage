@@ -286,10 +286,10 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
   subagent(ctx, agentDir, study, GRADE_PROMPT(study), `Task: ${question}\n\nRubric:\n${expected || "(none given: grade against the task alone)"}\n\nLearner's answer:\n${answer}${seeFiles(answer)}`, signal, attachTools(answer), answerImages(answer))) {
   const store = lessonStore(study);
   type Result = { content: (ReturnType<typeof text>["content"][number] | ReturnType<typeof answerImages>[number])[]; details: undefined };
-  const withLesson = async (ctx: ExtensionContext, fn: (lesson: Lesson) => Promise<Result> | Result): Promise<Result> => {
+  const withLesson = async (ctx: ExtensionContext, fn: (lesson: Lesson) => Promise<Result> | Result, checkMastery = false): Promise<Result> => {
     const lesson = store.load();
     if (!lesson?.nodes.length) return text("No lesson nodes yet: start with set_plan.");
-    try { return await fn(lesson); } finally { store.save(lesson); refreshFooter(study, ctx); }
+    try { return await fn(lesson); } finally { store.save(lesson, checkMastery ? ctx : undefined); refreshFooter(study, ctx); }
   };
   return (api: ExtensionAPI) => {
     const own = new Map<string, any>(); // this file's tools, so /sage-resume can run a question itself
@@ -497,7 +497,7 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
       name: "final_test", label: "Node final test",
       description: "Every node's final test, required for mastery. start: once its practice is complete (the host says so), begins an unaided test of new exam-format questions on the current node plus one on an earlier node. No hints or feedback until finish. finish: after all questions are asked and graded; the host scores it. Passed = node mastered; not passed = re-teach the misses, practise, and retake later with new questions.",
       parameters: Type.Object({ action: Type.Union([Type.Literal("start"), Type.Literal("finish")]) }),
-      execute: (_id, { action }, _signal, _update, ctx) => withLesson(ctx, lesson => text(action === "start" ? startFinal(lesson) : finishFinal(lesson))),
+      execute: (_id, { action }, _signal, _update, ctx) => withLesson(ctx, lesson => text(action === "start" ? startFinal(lesson) : finishFinal(lesson)), action === "finish"),
     });
 
     registerTool({

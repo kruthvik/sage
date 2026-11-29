@@ -11,6 +11,14 @@
   import TitleBar from "./components/TitleBar.svelte";
   import { win } from "./lib/win.svelte.ts";
   import { isTauri } from "./lib/pi.ts";
+  import { telemetry, usageConsent, watchTelemetry } from "./lib/telemetry.svelte.ts";
+
+  $effect(() => {
+    if (!usageConsent.enabled) return;
+    telemetry.enable(true, performance.now());
+    const stop = watchTelemetry(() => store.view === "chat" && store.status.state === "ready" && !document.hidden && document.hasFocus());
+    return () => { stop(); telemetry.enable(false, performance.now()); };
+  });
 
   nav.track();
   void win.watch();
