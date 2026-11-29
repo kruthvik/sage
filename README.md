@@ -19,7 +19,7 @@ The screenshots show the app’s browser preview with an isolated profile and a 
 
 - This alpha targets Windows x64. The installer is unsigned and can show a Windows SmartScreen warning. Keep a backup of your study material.
 - Sage stores study files and chat history in `~/.sage` by default. Back up that folder before testing upgrades.
-- Sage shares provider sign-in with Pi by default. It does not include any saved sign-in in the installer.
+- Sage keeps its own provider sign-in in `~/.sage/agent/auth.json`. It does not read or need a Pi install, and the installer includes no saved sign-in.
 - Local storage does not mean offline inference. Your provider can receive prompts and the study material you share with the tutor.
 - The tutor and installed Pi extensions can run commands and access files as your user. Use only extensions you trust.
 - Desktop builds with [usage reporting](docs/TELEMETRY.md) share active study time and completed lesson counts by default. Turn it off in **Settings → Privacy**.

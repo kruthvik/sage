@@ -1,7 +1,8 @@
 // Desktop app sign-in (Settings → Accounts): Pi's own login flows (account sign-in or API key) run inside Sage, so the
 // learner never needs Pi's terminal. Pi's prompts become the app's dialogs; the sign-in link and device code go to the
-// app as the "sage-auth" widget. Credentials go in Pi's own login file (sage.ts piAuth), so Pi and Sage share them.
+// app as the "sage-auth" widget. Credentials go in Sage's own login file (sage.ts authFile), never in a Pi install's.
 import type * as pi from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
 
 /** What a login needs from the runtime that createRuntime() built. */
 export interface AuthServices { modelRuntime: pi.ModelRuntime; settingsManager: { getOrCreateDeviceId(): string } }
@@ -22,10 +23,11 @@ export function accountFeatures(services: () => AuthServices | undefined) {
         id: p.id, name: p.name, account: p.auth.oauth ? p.auth.oauth.loginLabel ?? p.auth.oauth.name : "", key: !!p.auth.apiKey?.login,
         saved: saved.get(p.id) ?? "", ready: m.hasConfiguredAuth(p.id),
       })).sort((a, b) => Number(b.ready) - Number(a.ready) || a.name.localeCompare(b.name));
-      ctx.ui.setWidget("sage-auth", [JSON.stringify({ providers, busy: busy?.provider ?? "", step, file: process.env.SAGE_PI_AUTH ?? "" })]);
+      ctx.ui.setWidget("sage-auth", [JSON.stringify({ providers, busy: busy?.provider ?? "", step, file: process.env.PI_CODING_AGENT_DIR ? join(process.env.PI_CODING_AGENT_DIR, "auth.json") : "" })]);
     }
 
-    api.on("session_start", (_e, ctx) => { void push(ctx); });
+    // .catch: a new session can replace this one during the await, and the stale ctx then throws; the new one pushes again.
+    api.on("session_start", (_e, ctx) => { void push(ctx).catch(() => undefined); });
     api.registerCommand("sage-auth", { description: "(desktop app) resend the sign-in list", handler: async (_a, ctx) => push(ctx) });
 
     // JSON {provider, type: "oauth" | "api_key", key?}. A key typed in Settings answers the key prompt, so it never shows in a dialog.

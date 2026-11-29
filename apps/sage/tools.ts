@@ -16,7 +16,7 @@ export async function subagent(ctx: ExtensionContext, agentDir: string, cwd: str
   const loader = new pi.DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt: system, appendSystemPromptOverride: () => [] });
   await loader.reload();
   // Use the parent’s provider registry without loading its extensions into the child session.
-  const modelRuntime = sessionModels.get(ctx.sessionManager) ?? await pi.ModelRuntime.create({ authPath: process.env.SAGE_PI_AUTH ?? join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+  const modelRuntime = sessionModels.get(ctx.sessionManager) ?? await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
   const { session } = await pi.createAgentSession({ cwd, agentDir, model: ctx.model, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd), resourceLoader: loader, tools });
   const stop = () => void session.abort().catch(() => undefined);
   signal?.addEventListener("abort", stop, { once: true });

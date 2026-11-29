@@ -891,21 +891,19 @@ test("whiteboard: a bad script is cut to what can be drawn; a broken one gets on
   expect(sent[0][1]).toEqual({ deliverAs: "nextTurn" });
 });
 
-test("logins are shared with Pi: Sage's own move to Pi's file, Pi's login for the same service wins", async () => {
-  const { shareLogins, piAuth } = await import("./sage.ts");
+test("logins are Sage's own: never Pi's file; logins an earlier Sage moved away come back once", async () => {
+  const { restoreLogins, authFile } = await import("./sage.ts");
   const { mkdirSync, writeFileSync, readFileSync, existsSync } = await import("node:fs");
-  expect(piAuth).toBe(join(home, "agent", "auth.json")); // a custom SAGE_HOME keeps its own logins
-  const dir = join(home, "share"), mine = join(dir, "sage.json"), pis = join(dir, "pi", "auth.json");
-  mkdirSync(join(dir, "pi"), { recursive: true });
-  writeFileSync(mine, JSON.stringify({ acme: { type: "api_key", key: "mine" }, openai: { type: "api_key", key: "old" } }));
-  writeFileSync(pis, JSON.stringify({ openai: { type: "api_key", key: "pi" } }));
-  shareLogins(mine, pis);
-  expect(JSON.parse(readFileSync(pis, "utf8"))).toEqual({ openai: { type: "api_key", key: "pi" }, acme: { type: "api_key", key: "mine" } });
-  expect(existsSync(mine)).toBe(false);
-  expect(existsSync(`${mine}.moved`)).toBe(true);
-  shareLogins(mine, pis); // nothing left to move: no error
-  writeFileSync(mine, "not json"); shareLogins(mine, pis);
-  expect(existsSync(mine)).toBe(true); // unreadable: left alone
+  expect(authFile).toBe(join(home, "agent", "auth.json"));
+  const dir = join(home, "restore"), file = join(dir, "auth.json");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(`${file}.moved`, "old");
+  restoreLogins(file);
+  expect(readFileSync(file, "utf8")).toBe("old");
+  expect(existsSync(`${file}.moved`)).toBe(false);
+  writeFileSync(file, "new"); writeFileSync(`${file}.moved`, "old");
+  restoreLogins(file); // a current login file wins
+  expect(readFileSync(file, "utf8")).toBe("new");
 });
 
 test("extension provider accounts: sign-in prompts, saved credentials, and sign-out update the app", async () => {

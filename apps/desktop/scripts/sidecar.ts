@@ -16,6 +16,24 @@ const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) => {
   return { ok: r.exitCode === 0, out: `${r.stdout}${r.stderr}` };
 };
 
+/** Deletes files Bun never runs (*.map, *.d.ts, @types) from the shipped packages: about half of their size. Pi's own
+ *  types stay, for /build. The smoke runs below run on the pruned tree. Returns the MB removed. */
+function prune(modules: string) {
+  let bytes = 0;
+  for (const rel of new Bun.Glob("**/*.{map,d.ts,d.mts,d.cts}").scanSync({ cwd: modules, dot: true })) {
+    const path = rel.replace(/\\/g, "/");
+    if (path.startsWith("@earendil-works/") && !path.endsWith(".map")) continue;
+    const file = join(modules, rel);
+    bytes += Bun.file(file).size; rmSync(file);
+  }
+  const types = join(modules, "@types");
+  if (existsSync(types)) {
+    for (const rel of new Bun.Glob("**/*").scanSync({ cwd: types, dot: true })) bytes += Bun.file(join(types, rel)).size;
+    rmSync(types, { recursive: true, force: true });
+  }
+  return Math.round(bytes / 1048576);
+}
+
 const target = Bun.spawnSync(["rustc", "-vV"]).stdout.toString().match(/host: (\S+)/)?.[1] ?? fail("rustc not found: install Rust to build the app");
 const bunOut = join(tauri, "binaries", `bun-${target}${process.platform === "win32" ? ".exe" : ""}`);
 mkdirSync(dirname(bunOut), { recursive: true });
@@ -34,12 +52,10 @@ try {
   console.log("sidecar: installing the tutor's packages");
   const install = sh([process.execPath, "install"], stage); // the runtime updater needs the resulting bun.lock
   if (!install.ok || !existsSync(join(stage, "node_modules/@earendil-works/pi-coding-agent"))) fail(`bun install failed:\n${install.out}`);
+  console.log(`sidecar: removed ${prune(join(stage, "node_modules"))} MB of source maps and type files`);
 
   const smokeHome = join(stage, ".smoke-home");
-  const smokeEnv = {
-    SAGE_HOME: smokeHome, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(smokeHome, "agent"),
-    SAGE_PI_AUTH: join(smokeHome, "agent", "auth.json"),
-  };
+  const smokeEnv = { SAGE_HOME: smokeHome, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(smokeHome, "agent") };
   for (const [label, cmd] of [["source", ["sage.ts"]], ["bundle", ["sage.min.js"]]] as const) {
     if (label === "bundle") {
       const bundled = sh([process.execPath, "bundle.ts"], stage);

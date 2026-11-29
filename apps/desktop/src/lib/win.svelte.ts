@@ -14,14 +14,27 @@ class Win {
     if (!isTauri() || this.watching) return;
     this.watching = true;
     const win = await w();
-    const sync = async () => { this.full = await win.isFullscreen(); this.max = await win.isMaximized(); };
+    const sync = async () => { if (this.switching) return; this.full = await win.isFullscreen(); this.max = await win.isMaximized(); };
     await sync();
     await win.onResized(() => void sync());
   }
   async minimize() { await (await w()).minimize(); }
-  async toggleMax() { if (!this.full) await (await w()).toggleMaximize(); }
-  /** Windowed full screen: the window covers the screen, with no drag. */
-  async toggleFull() { const win = await w(); this.full = !this.full; await win.setFullscreen(this.full); }
+  async toggleMax() { const win = await w(); if (!(await win.isFullscreen())) await win.toggleMaximize(); }
+  private wasMax = false;
+  private switching = false;
+  /** Windowed full screen: the window covers the screen, with no drag. Reads the real state (not this.full, which a
+   *  resize event can reset mid-change), and leaves "maximized" first: Windows does not cover the screen from it. */
+  async toggleFull() {
+    if (this.switching) return;
+    this.switching = true;
+    try {
+      const win = await w(), on = !(await win.isFullscreen());
+      if (on) { this.wasMax = await win.isMaximized(); if (this.wasMax) await win.unmaximize(); }
+      await win.setFullscreen(on);
+      if (!on && this.wasMax) await win.maximize();
+      this.full = await win.isFullscreen(); this.max = await win.isMaximized();
+    } finally { this.switching = false; }
+  }
   async close() { await (await w()).close(); }
 }
 

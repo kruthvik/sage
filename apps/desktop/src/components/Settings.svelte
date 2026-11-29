@@ -96,7 +96,7 @@
 
   <section class="card stack" id="accounts">
     <h2>Accounts</h2>
-    <p class="small muted">Sign in to the model service Sage uses. Use your subscription account (for example Claude, ChatGPT or GitHub Copilot) or paste an API key. You do not need a terminal. The login stays on this computer, in Pi's own login file{#if store.auth?.file} (<code>{store.auth.file}</code>){/if}, so Pi and Sage share it: sign in once, in either one.</p>
+    <p class="small muted">Sign in to the model service Sage uses. Use your subscription account (for example Claude, ChatGPT or GitHub Copilot) or paste an API key. You do not need a terminal. The login stays on this computer, in Sage's own login file{#if store.auth?.file} (<code>{store.auth.file}</code>){/if}. You do not need Pi or any other tool.</p>
     {#if signing}
       <div class="signin stack" role="status" aria-live="polite">
         <strong>Signing in to {signing.name}…</strong>

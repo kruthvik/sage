@@ -3,7 +3,7 @@
 // activities (evidence) in activities.ts, subagent tools in tools.ts. lessons/*.json + progress.md are the memory.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import * as pi from "@earendil-works/pi-coding-agent";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
@@ -29,25 +29,16 @@ registerBunOAuthFlows();
 setBedrockProviderModule(bedrockProviderModule);
 const isMain = import.meta.main;
 
-/** Everything Sage keeps (Pi settings, lessons, sessions, sources) lives in ~/.sage. Only the login file is Pi's own. */
+/** Everything Sage keeps (Pi settings, logins, lessons, sessions, sources) lives in ~/.sage. Sage never reads a Pi
+ *  install (~/.pi): it runs on a computer without Pi, and Pi's logins do not show up in Sage. */
 const home = process.env.SAGE_HOME ?? join(homedir(), ".sage");
 const agentDir = join(home, "agent"); // Pi's models, settings and your extensions
-/** Pi's login file (~/.pi/agent/auth.json): a sign-in in the app works in Pi, and one in Pi works in the app.
- *  A custom SAGE_HOME (tests, a trial copy) keeps its own logins unless PI_CODING_AGENT_DIR names Pi's folder. */
-// SAGE_PI_AUTH carries it to helper sessions (tools.ts subagent) and to Sage's own child processes.
-export const piAuth = process.env.SAGE_PI_AUTH ??= join(process.env.PI_CODING_AGENT_DIR ?? (process.env.SAGE_HOME ? agentDir : join(homedir(), ".pi", "agent")), "auth.json");
+/** Sage's own login file. */
+export const authFile = join(agentDir, "auth.json");
 
-/** Logins in Sage's own file (from before it shared Pi's, or `sage pi login`) move to Pi's file; Pi's own login for the
- *  same service wins. The old file stays as auth.json.moved. */
-export function shareLogins(from = join(agentDir, "auth.json"), to = piAuth) {
-  if (resolve(from) === resolve(to) || !existsSync(from)) return;
-  let mine: Record<string, unknown>, theirs: Record<string, unknown> = {};
-  try { mine = JSON.parse(readFileSync(from, "utf8")); if (existsSync(to)) theirs = JSON.parse(readFileSync(to, "utf8")); }
-  catch { return; } // unreadable: change nothing
-  const add = Object.entries(mine).filter(([id]) => !(id in theirs));
-  // shortcut: a plain write, not Pi's file lock; it runs once per start and only when Sage's file has logins to move.
-  if (add.length) { mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, JSON.stringify({ ...theirs, ...Object.fromEntries(add) }, null, 2), { mode: 0o600 }); }
-  renameSync(from, `${from}.moved`);
+/** An earlier Sage moved its logins into Pi's file and kept them as auth.json.moved: take them back once. */
+export function restoreLogins(file = authFile) {
+  if (!existsSync(file) && existsSync(`${file}.moved`)) renameSync(`${file}.moved`, file);
 }
 const study = join(home, "study"); // lessons, progress notes, visuals; drop your notes/PDFs here too
 const sessions = join(home, "study-sessions");
@@ -127,12 +118,12 @@ export async function createRuntime() {
   ensureLearner(study);
   process.env.PI_CODING_AGENT_DIR = agentDir;
   process.env.PI_SKIP_VERSION_CHECK = "1"; // Pi's notice says "pi update"; Sage shows its own (updateNotice)
-  shareLogins();
+  restoreLogins();
   let catalogRefreshed = false;
   let current: AuthServices | undefined; // the open session's services: Settings → Accounts signs in through them
   return pi.createAgentSessionRuntime(async ({ cwd, sessionManager, sessionStartEvent }) => {
     // Pi discovers your extensions, skills, prompt templates, themes and installed packages as usual; only AGENTS.md files stay off.
-    const modelRuntime = await pi.ModelRuntime.create({ authPath: piAuth, modelsPath: join(agentDir, "models.json") });
+    const modelRuntime = await pi.ModelRuntime.create({ authPath: authFile, modelsPath: join(agentDir, "models.json") });
     const services = await pi.createAgentSessionServices({ cwd, agentDir, modelRuntime, resourceLoaderOptions: {
       systemPrompt: tutorPrompt(), appendSystemPromptOverride: () => [], noContextFiles: true,
       extensionFactories: [
@@ -301,7 +292,7 @@ else if (isMain && process.argv[2] === "pi") {
   const args = process.argv.slice(3);
   // Plain `pi update` tries to replace a global Pi; Sage's Pi lives in its own folder, so do Sage's full update instead.
   if (args.length === 1 && args[0] === "update") await update();
-  else { process.exitCode = run(piCmd(args)) ? 0 : 1; shareLogins(); } // Pi's CLI signs in to Sage's folder: move it to Pi's file
+  else process.exitCode = run(piCmd(args)) ? 0 : 1;
 }
 else if (isMain) {
   const runtime = await createRuntime();
