@@ -64,7 +64,10 @@ test("only YouTube video URLs are treated as YouTube", () => {
 test.if(process.platform === "win32")("scans are read by local OCR (Tesseract)", async () => {
   const png = await Bun.file(`${import.meta.dir}/fixtures/working.png`).bytes();
   const r = await intakeFile("scan.png", png);
-  expect(r.parts.map(p => p.text).join(" ")).toMatch(/x\s*=\s*5/);
+  expect(r.method).toBe("local-ocr-v1");
+  const text = r.parts.map(p => p.text).join(" ");
+  expect(text).toMatch(/3\s*x/i);
+  expect(text).toMatch(/x\s*\+\s*5/i);
 }, 30000);
 
 test.if(process.platform === "win32")("a PDF with object streams falls back to local OCR, with a warning", async () => {
