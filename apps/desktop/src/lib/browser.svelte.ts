@@ -2,7 +2,14 @@
 // "sage-browser" widget (apps/sage/lesson.ts `show`); the learner can also type an address or a search.
 import { isTauri } from "./pi.ts";
 
-export interface Tab { id: number; title: string; url: string; src: string; file?: string; rev: number }
+export interface Tab { id: number; title: string; url: string; src: string; file?: string; rev: number; native?: string; canGoBack?: boolean; canGoForward?: boolean; load?: "loading" | "ready" | "failed"; requestedUrl?: string; popupUrl?: string }
+export interface NativePageState { label: string; url: string; title: string; canGoBack: boolean; canGoForward: boolean }
+export interface NativePageLoad { label: string; status: "loading" | "ready" | "failed" | "popup"; url?: string }
+export type NativeAction = { type: "create"; x: number; y: number; width: number; height: number } | { type: "attach" | "navigate"; url: string } | { type: "back" | "forward" | "reload" };
+export async function controlSource(label: string, action: NativeAction) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("source_reader", { label, action });
+}
 
 /** Local files: Tauri's asset protocol; browser dev: the Vite /__file route (limited to the Sage folder). */
 async function fileSrc(file: string) {
@@ -28,11 +35,13 @@ class Browser {
   /** Tab ids, most recently shown first; only these keep their page loaded. */
   live = $state<number[]>([]);
   visible = $state(true);
+  expanded = $state(false);
   private n = 0;
 
   get active() { return this.#active; }
   set active(v: number | "lesson") {
     this.#active = v;
+    if (v === "lesson") this.expanded = false;
     if (typeof v === "number") this.live = [v, ...this.live.filter(x => x !== v)].slice(0, LIVE_TABS);
   }
 
@@ -48,7 +57,36 @@ class Browser {
     this.tabs.push(tab);
     this.active = tab.id; this.visible = true;
   }
-  navigate(tab: Tab, input: string) { tab.url = tab.src = toUrl(input); tab.title = tab.url; tab.file = undefined; tab.rev++; }
+  async navigate(tab: Tab, input: string) {
+    const url = toUrl(input);
+    if (tab.native) return controlSource(tab.native, { type: "navigate", url });
+    tab.url = tab.src = url; tab.title = url; tab.file = undefined; tab.rev++;
+  }
+  async control(tab: Tab, type: "back" | "forward" | "reload") {
+    if (tab.native) {
+      if (type === "reload" && tab.load === "failed" && tab.requestedUrl) {
+        return controlSource(tab.native, { type: "navigate", url: tab.requestedUrl });
+      }
+      await controlSource(tab.native, { type });
+    }
+    else if (type === "reload") tab.rev++;
+  }
+  nativeState(state: NativePageState) {
+    const tab = this.tabs.find(t => t.native === state.label);
+    if (!tab || !/^https?:\/\//i.test(state.url)) return;
+    tab.url = tab.src = state.url;
+    tab.title = state.title || state.url;
+    tab.canGoBack = state.canGoBack;
+    tab.canGoForward = state.canGoForward;
+  }
+  nativeLoad(event: NativePageLoad) {
+    const tab = this.tabs.find(t => t.native === event.label);
+    if (!tab) return;
+    const url = /^https?:\/\//i.test(event.url ?? "") ? event.url : undefined;
+    if (event.status === "popup") { tab.popupUrl = url; return; }
+    tab.load = event.status;
+    if (event.status === "loading") { tab.requestedUrl = url; tab.popupUrl = undefined; }
+  }
   close(id: number) {
     const i = this.tabs.findIndex(t => t.id === id);
     this.tabs.splice(i, 1);

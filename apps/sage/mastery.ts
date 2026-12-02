@@ -36,8 +36,15 @@ export interface Attempt {
   final?: string;          // id of the node final test this answer belongs to: judged as a test, not practice
   expected?: string;       // the rubric the tutor committed to before the answer
   graded?: string;         // the independent grader's one-line reason
+  confidence?: string;     // how sure the learner said they were (the answer box's meter)
 }
+/** How a node is studied. teach: lesson → practice → final test. ptasd: preread → pretest → study the gaps → test again.
+ *  drill: questions only, mistakes explained after each round, until the learner stops or reaches the goal accuracy.
+ *  cram: taught first, but only what the exam tests, in its format. */
+export type Method = "teach" | "ptasd" | "drill" | "cram";
+export const METHODS: Method[] = ["teach", "ptasd", "drill", "cram"];
 export interface Node {
+  method?: Method;         // this node only; default: the lesson's method
   title: string; needs?: number[]; done?: boolean;  // done = learner moved on (mastered or with gaps)
   shortTermAt?: string;                              // when short-term mastery was first reached
   finalPassedAt?: string; finalFailedAt?: string;    // latest final-test outcome

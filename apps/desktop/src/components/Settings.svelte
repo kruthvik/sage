@@ -8,6 +8,7 @@
   import { usageConsent } from "../lib/telemetry.svelte.ts";
   import ExtensionHub from "./ExtensionHub.svelte";
   import Dock from "./Dock.svelte";
+  import Md from "./Md.svelte";
 
   let out = $state(""), working = $state(false), pkg = $state(""), piArgs = $state("");
   let memTab = $state<MemoryName>("guide"), memText = $state("");
@@ -18,8 +19,9 @@
     ["progress", "Mistakes (progress.md)", "Sage's notes on your mistakes and misconceptions in the material."],
   ];
   const pickMem = (t: MemoryName) => { memTab = t; memText = store.memory?.[t] ?? ""; };
+  let editing = $state(-1), editText = $state(""), guideEdit = $state(false), guideText = $state(""), brainText = $state("");
   // Fresh text from Sage (open, or after a save) replaces the editor's copy.
-  $effect(() => { if (store.memory) memText = store.memory[memTab] ?? ""; });
+  $effect(() => { if (store.memory) { memText = store.memory[memTab] ?? ""; brainText = store.memory.brain ?? ""; } });
 
   let promptName = $state("tutor"), promptText = $state("");
   const prompt = $derived(store.config?.prompts.find(p => p.name === promptName));
@@ -32,14 +34,65 @@
   const authDialog = $derived(store.dialogs.find(d => d.auth));
   $effect(() => { const u = store.auth?.step.url; if (u && u !== opened) { opened = u; void openUrl(u); } });
   function saveKey(id: string) { if (keyText.trim()) store.login(id, "api_key", keyText.trim()); keyText = ""; keyFor = ""; }
-  const TOC: [string, string][] = [["accounts", "Accounts"], ["privacy", "Privacy"], ["teaching", "Teaching"], ["memory", "Memory"], ["prompts", "System prompts"], ["look", "Theme"], ["layout", "Layout and text"], ["shows", "What Sage shows"], ["voice", "Read aloud"], ["pi", "Pi"], ["hub", "Extension hub"], ["files", "Your files"], ["keys", "Keys"]];
-  // The contents list marks the section at the top of the page.
-  let page: HTMLDivElement | undefined = $state(), active = $state("accounts");
-  const track = () => {
+  const TOC = [
+    ["accounts", "Accounts", "login sign in sign out api key model service provider"],
+    ["privacy", "Privacy", "usage reporting telemetry anonymous active study time completed lesson counts"],
+    ["teaching", "Teaching", "lesson detail tone examples language learning guide"],
+    ["models", "Models", "tutor helper grader model ai llm generate maker"],
+    ["memory", "Memory", "teaching guide learner brain progress mistakes notes"],
+    ["prompts", "System prompts", "edit reset instructions tutor prompts"],
+    ["look", "Theme", "colour color contrast dark light mode"],
+    ["layout", "Layout and text", "font text size width line height accent panel sidebar"],
+    ["shows", "What Sage shows", "tool details thinking correct verdict questions motion"],
+    ["voice", "Read aloud", "tts speech audio voice speed pronunciation"],
+    ["pi", "Pi", "packages update terminal extensions commands"],
+    ["hub", "Extension hub", "install package skills template tools"],
+    ["files", "Your files", "folder data location sources resources sessions"],
+    ["keys", "Keys", "keyboard shortcuts hotkeys"],
+  ] as const;
+  let page: HTMLDivElement | undefined = $state(), search: HTMLInputElement | undefined = $state();
+  let query = $state(""), active = $state("accounts");
+  const hits = $derived.by(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return TOC.filter(([, label, terms]) => words.every(word => `${label.toLowerCase()} ${terms}`.includes(word)));
+  });
+  const shown = $derived(new Set<string>(hits.map(([id]) => id)));
+  const current = $derived(shown.has(active) ? active : hits[0]?.[0]);
+  function track() {
     if (!page) return;
     const top = page.getBoundingClientRect().top + 90;
-    for (const [id] of TOC) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top <= top) active = id; }
-  };
+    for (const [id] of hits) {
+      const section = document.getElementById(id);
+      if (section && section.getBoundingClientRect().top <= top) active = id;
+    }
+  }
+  function jump(id: string) {
+    if (!shown.has(id)) return;
+    const section = document.getElementById(id);
+    if (!section) return;
+    section.querySelector("h2")?.focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start" });
+    active = id;
+  }
+  function clearSearch() { query = ""; search?.focus(); }
+  function searchKey(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearSearch();
+    } else if (event.key === "Enter" && hits[0]) {
+      event.preventDefault();
+      jump(hits[0][0]);
+    }
+  }
+  // Settings → Models: "" = the tutor's own model.
+  const modelKey = (m: { provider?: string; id?: string }) => `${m.provider}/${m.id}`;
+  const setRole = (role: string, v: string) => saveTeaching({ models: { ...store.config!.settings.models, [role]: v } });
+  const ROLES: [string, string, string][] = [
+    ["helper", "Helper", "Writes Generate items, side answers, whiteboards, visuals and research. A fast, cheap model is often enough."],
+    ["grader", "Grader", "Checks your open answers. A strong model grades more fairly."],
+  ];
   // Settings → Extension hub → Make your own: each starts a builder session with the sentence ready to finish.
   const MAKE: [string, string][] = [["An extension (a tool or /command)", "/build I want a Pi extension that "], ["An app theme", "/build I want an app theme that looks like "], ["A skill", "/build I want a skill that "], ["A prompt template", "/build I want a /command prompt that "]];
   const CHOICES: ["detail" | "tone" | "examples", string][] = [["detail", "Lesson detail"], ["tone", "Tone"], ["examples", "Examples"]];
@@ -84,18 +137,26 @@
 </script>
 
 <div class="settings">
-<nav class="toc" aria-label="Settings sections">
-  <p class="toc-title">Settings</p>
-  {#each TOC as [id, label] (id)}
-    <a href="#{id}" class:on={active === id} aria-current={active === id ? "true" : undefined}
-      onclick={e => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: store.prefs.reducedMotion ? "auto" : "smooth" }); }}>{label}</a>
-  {/each}
-</nav>
+<div class="settings-layout">
 <div class="page stack" bind:this={page} onscroll={track}>
-  <h1>Settings</h1>
+  <header class="settings-head stack">
+    <h1 id="settings-title" tabindex="-1">Settings</h1>
+    <div class="search-row">
+      <input type="search" bind:this={search} bind:value={query} placeholder="Search settings" aria-label="Search settings" onkeydown={searchKey} />
+      {#if query}<button type="button" class="quiet small" onclick={clearSearch}>Clear search</button>{/if}
+    </div>
+    <p class="search-status small muted" role="status">{query.trim() ? hits.length ? `${hits.length} matching ${hits.length === 1 ? "section" : "sections"}` : "No matching settings. Try another word or clear search." : ""}</p>
+    {#if hits.length}
+      <label class="section-picker small">Jump to section
+        <select value={current} onchange={e => jump(e.currentTarget.value)}>
+          {#each hits as [id, label] (id)}<option value={id}>{label}</option>{/each}
+        </select>
+      </label>
+    {/if}
+  </header>
 
-  <section class="card stack" id="accounts">
-    <h2>Accounts</h2>
+  <section class="card stack" id="accounts" hidden={!shown.has("accounts")}>
+    <h2 tabindex="-1">Accounts</h2>
     <p class="small muted">Sign in to the model service Sage uses. Use your subscription account (for example Claude, ChatGPT or GitHub Copilot) or paste an API key. You do not need a terminal. The login stays on this computer, in Sage's own login file{#if store.auth?.file} (<code>{store.auth.file}</code>){/if}. You do not need Pi or any other tool.</p>
     {#if signing}
       <div class="signin stack" role="status" aria-live="polite">
@@ -138,15 +199,15 @@
     {/if}
   </section>
 
-  <section class="card stack" id="privacy">
-    <h2>Privacy</h2>
+  <section class="card stack" id="privacy" hidden={!shown.has("privacy")}>
+    <h2 tabindex="-1">Privacy</h2>
     <label class="check"><input type="checkbox" checked={usageConsent.enabled} onchange={e => usageConsent.set(e.currentTarget.checked)} disabled={!usageConsent.available} aria-describedby="usage-details" /> Share anonymous usage totals</label>
     <p class="small muted" id="usage-details">On by default in supported desktop builds. Turn this off to stop sharing active study time and completed lesson counts. Sage does not send chats, lesson titles, files, accounts, or device identifiers. Cloudflare receives the connection’s IP address to deliver the report, but Sage does not store it.</p>
     {#if !usageConsent.available}<p class="small muted">Usage reporting is not available in this build.</p>{/if}
   </section>
 
-  <section class="card stack" id="teaching">
-    <h2>Teaching</h2>
+  <section class="card stack" id="teaching" hidden={!shown.has("teaching")}>
+    <h2 tabindex="-1">Teaching</h2>
     <p class="small muted">How Sage teaches you in every lesson. Your teaching guide and brain.md (under Memory) add the details.</p>
     {#if store.config}
       {@const st = store.config.settings}
@@ -168,10 +229,107 @@
     {:else}<p class="tiny muted">Teaching settings open when Sage is ready.</p>{/if}
   </section>
 
-  <section class="card stack" id="memory">
-    <h2>Memory</h2>
-    <p class="small muted">Sage remembers how you learn across every lesson and session. It keeps notes, turns them into a teaching guide, and reads both before every reply. Everything here is yours to read and change.</p>
+  <section class="card stack" id="models" hidden={!shown.has("models")}>
+    <h2 tabindex="-1">Models</h2>
+    <p class="small muted">Choose the model for each job. The tutor teaches in the chat. Helpers do side work in the background. If a chosen model is not available, Sage uses the tutor's model.</p>
+    {#if store.config}
+      {@const st = store.config.settings}
+      <div class="field">
+        <label class="label" for="model-tutor">Tutor</label>
+        <select id="model-tutor" value={store.state.model ? modelKey(store.state.model) : ""} disabled={!store.models.length}
+          onchange={e => { const [p, ...id] = e.currentTarget.value.split("/"); void store.setModel(p!, id.join("/")); }}>
+          {#if !store.state.model}<option value="">Pick a model</option>{/if}
+          {#each store.models as m (modelKey(m))}<option value={modelKey(m)}>{m.name ?? m.id} · {m.provider}</option>{/each}
+        </select>
+      </div>
+      {#each ROLES as [role, label, about] (role)}
+        <div class="field">
+          <label class="label" for="model-{role}">{label}</label>
+          <div class="stack" style="gap:.2rem">
+            <select id="model-{role}" value={st.models?.[role] ?? ""} onchange={e => setRole(role, e.currentTarget.value)}>
+              <option value="">Same as the tutor</option>
+              {#each store.models as m (modelKey(m))}<option value={modelKey(m)}>{m.name ?? m.id} · {m.provider}</option>{/each}
+            </select>
+            <span class="tiny muted">{about}</span>
+          </div>
+        </div>
+      {/each}
+      <div class="field">
+        <span class="label">Generate</span>
+        <div class="seg" role="radiogroup" aria-label="Who makes Generate items">
+          <button role="radio" class="small" aria-checked={st.maker !== "tutor" && st.maker !== "helper"} class:on={st.maker !== "tutor" && st.maker !== "helper"} onclick={() => saveTeaching({ maker: "chat" })}>A new chat: say what you want first</button>
+          <button role="radio" class="small" aria-checked={st.maker === "helper"} class:on={st.maker === "helper"} onclick={() => saveTeaching({ maker: "helper" })}>A helper, in the background</button>
+          <button role="radio" class="small" aria-checked={st.maker === "tutor"} class:on={st.maker === "tutor"} onclick={() => saveTeaching({ maker: "tutor" })}>The tutor, in the chat</button>
+        </div>
+      </div>
+      {#if !store.models.length}<p class="tiny muted">Sign in under Accounts to see your models.</p>{/if}
+    {:else}<p class="tiny muted">Model settings open when Sage is ready.</p>{/if}
+  </section>
+
+  <section class="card stack" id="memory" hidden={!shown.has("memory")}>
+    <h2 tabindex="-1">Memory</h2>
+    <p class="small muted">Sage learns how you learn as you finish topics, in every lesson and session. It reads all of this before every reply. Change or remove anything.</p>
     {#if store.memory}
+      {@const notes = (store.memory.notes ?? []).map((n, i) => ({ n, i })).reverse()}
+      <h3>How you learn</h3>
+      {#if notes.length}
+        <ul class="plain notes">
+          {#each notes as { n, i } (i)}
+            <li class="note">
+              {#if editing === i}
+                <textarea rows="2" bind:value={editText} aria-label="Edit this note"></textarea>
+                <div class="row">
+                  <button class="primary small" disabled={!editText.trim()} onclick={async () => { await store.noteAction("edit", i, editText); editing = -1; }}>Save</button>
+                  <button class="small quiet" onclick={() => (editing = -1)}>Cancel</button>
+                </div>
+              {:else}
+                <p class="small">{n.text}</p>
+                <div class="row tiny muted">
+                  {#if n.category}<span class="cat">{n.category}</span>{/if}
+                  <span>{n.seen > 1 ? `Seen ${n.seen} times` : "Seen once, so far a guess"}{n.from ? ` · ${n.from}` : ""} · {n.date}</span>
+                  <span class="grow"></span>
+                  <button class="quiet tiny" onclick={() => { editing = i; editText = n.text; }}>Edit</button>
+                  <button class="quiet tiny" onclick={() => store.noteAction("forget", i)}>Forget</button>
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="tiny muted">Nothing yet. Sage adds a note when your answers show a pattern, as you finish topics.{store.config && !store.config.settings.observe ? " Learning notes are off: turn on “Let Sage learn how I learn” under Teaching." : ""}</p>
+      {/if}
+
+      <h3>Your teaching guide</h3>
+      <p class="tiny muted">Built from the notes above, your mistakes and brain.md. Sage follows it in every lesson.</p>
+      {#if guideEdit}
+        <textarea class="mem" rows="10" bind:value={guideText} aria-label="Teaching guide"></textarea>
+        <div class="row">
+          <button class="primary small" disabled={guideText === store.memory.guide} onclick={async () => { await store.saveMemory("guide", guideText); guideEdit = false; }}>Save</button>
+          <button class="small quiet" onclick={() => (guideEdit = false)}>Cancel</button>
+        </div>
+      {:else}
+        <div class="guide"><Md text={store.memory.guide} /></div>
+        <div class="row">
+          <button class="small" onclick={() => { guideText = store.memory!.guide; guideEdit = true; }}>Edit</button>
+          <button class="small quiet" disabled={store.status.state !== "ready"} title="Rewrite the guide now from Sage's notes, brain.md and your mistakes" onclick={() => store.rebuildGuide()}>Rebuild now</button>
+        </div>
+      {/if}
+
+      <h3>Your preferences (brain.md)</h3>
+      <p class="tiny muted">Your goals and how you want to be taught, in your own words. This always wins over the guide.</p>
+      <textarea class="mem" rows="7" bind:value={brainText} aria-label="Your preferences (brain.md)"></textarea>
+      <div class="row">
+        <button class="primary small" disabled={brainText === store.memory.brain} onclick={() => store.saveMemory("brain", brainText)}>Save</button>
+        <button class="small quiet" disabled={brainText === store.memory.brain} onclick={() => (brainText = store.memory!.brain)}>Undo changes</button>
+      </div>
+
+      <details class="small">
+        <summary>Mistakes Sage noted</summary>
+        <div class="guide"><Md text={store.memory.progress || "None yet."} /></div>
+      </details>
+
+      <details class="small">
+        <summary>Advanced: edit the files directly</summary>
       <div class="row tabs" role="tablist" aria-label="Memory files">
         {#each MEM_TABS as [id, label] (id)}
           <button role="tab" class="small" aria-selected={memTab === id} class:on={memTab === id} onclick={() => pickMem(id)}>{label}</button>
@@ -187,11 +345,13 @@
           <button class="small" disabled={store.status.state !== "ready"} title="Rewrite the guide now from Sage's notes, brain.md and progress.md" onclick={() => store.rebuildGuide()}>Rebuild guide from notes</button>
         {/if}
       </div>
+      </details>
+      <div class="row"><span class="grow"></span><button class="small danger" disabled={store.status.state !== "ready"} onclick={() => store.forgetMemory()}>Forget everything…</button></div>
     {:else}<p class="tiny muted">{store.status.state === "ready" ? "Loading…" : "Memory opens when Sage is ready."}</p>{/if}
   </section>
 
-  <section class="card stack" id="prompts">
-    <h2>System prompts</h2>
+  <section class="card stack" id="prompts" hidden={!shown.has("prompts")}>
+    <h2 tabindex="-1">System prompts</h2>
     <p class="small muted">The instructions Sage and its helpers follow. A change applies from the next reply. Sage still enforces plan order, practice gates and grading in code, whatever a prompt says. <strong>Restore built-in</strong> brings back the original, so you also get Sage's future improvements.</p>
     {#if store.config}
       <div class="prompt-list" role="tablist" aria-label="System prompts">
@@ -214,8 +374,8 @@
     {:else}<p class="tiny muted">The prompts open when Sage is ready.</p>{/if}
   </section>
 
-  <section class="card stack" id="look">
-    <h2>Theme</h2>
+  <section class="card stack" id="look" hidden={!shown.has("look")}>
+    <h2 tabindex="-1">Theme</h2>
     <div class="themes" role="radiogroup" aria-label="Theme">
       {#each allThemes() as th (th.id)}
         <button role="radio" aria-checked={store.prefs.theme === th.id} class="theme" class:on={store.prefs.theme === th.id} onclick={() => pickTheme(th.id)}>
@@ -235,11 +395,12 @@
       {#if store.prefs.accent}<button class="small quiet" onclick={() => { store.prefs.accent = ""; save(); }}>Use the theme's colour</button>{/if}
     </div>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.reducedMotion} onchange={save} /> Reduce motion</label>
+    <label class="check"><input type="checkbox" bind:checked={store.prefs.focusSounds} onchange={save} /> Focus sounds <span class="tiny muted">(brown or pink noise, or 40 Hz binaural beats; a button above Settings. Noise can mask distractions; evidence for binaural beats is mixed.)</span></label>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.enterSends} onchange={save} /> Enter sends (Shift+Enter adds a line)</label>
   </section>
 
-  <section class="card stack" id="layout">
-    <h2>Layout and text</h2>
+  <section class="card stack" id="layout" hidden={!shown.has("layout")}>
+    <h2 tabindex="-1">Layout and text</h2>
     <div class="grid2">
       <label>Chat width
         <select bind:value={store.prefs.chatWidth} onchange={save}>
@@ -266,16 +427,16 @@
     <div class="row"><button class="small quiet" onclick={() => { Object.assign(store.prefs, LAYOUT_DEFAULTS); save(); }}>Reset layout and text</button></div>
   </section>
 
-  <section class="card stack" id="shows">
-    <h2>What Sage shows</h2>
+  <section class="card stack" id="shows" hidden={!shown.has("shows")}>
+    <h2 tabindex="-1">What Sage shows</h2>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.showTools} onchange={save} /> Open tool details while they run (commands, files, searches)</label>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.showThinking} onchange={save} /> Show the model's thinking</label>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.showVerdict} onchange={save} /> Show a big "Correct!" / "Not quite" after each answer (it fades by itself)</label>
     <label class="check"><input type="checkbox" bind:checked={store.prefs.holdQuestions} onchange={save} /> Hold each question behind a Start button, so I can read the lesson first</label>
   </section>
 
-  <section class="card stack" id="voice">
-    <h2>Read aloud</h2>
+  <section class="card stack" id="voice" hidden={!shown.has("voice")}>
+    <h2 tabindex="-1">Read aloud</h2>
     <p class="small muted">Press <strong>Read aloud</strong> on any reply. Reading starts while Sage is still writing and carries on into its next replies. Pause, skip, or drag to any sentence; right-click a paragraph to read from there.</p>
     <div class="row tabs" role="radiogroup" aria-label="Voice source">
       <button role="radio" class="small" aria-checked={tts_.engine === "system"} class:on={tts_.engine === "system"} onclick={() => setTts({ engine: "system" })}>This computer's voices (free, offline)</button>
@@ -320,8 +481,8 @@
     <div class="row"><button class="small" onclick={() => tts.preview("Hi, I'm Sage. Let's learn something together, one step at a time.")}>Try this voice</button></div>
   </section>
 
-  <section class="card stack" id="pi">
-    <h2>Pi</h2>
+  <section class="card stack" id="pi" hidden={!shown.has("pi")}>
+    <h2 tabindex="-1">Pi</h2>
     <p class="small muted">Sage runs on Pi. Everything Pi can do is here: models and login, packages, extensions, skills and updates. Extensions run with your user's permissions. Install only ones you trust.</p>
 
     <div class="row">
@@ -361,8 +522,8 @@
     {:else}<p class="tiny muted">No extension commands, skills or prompt templates loaded.</p>{/if}
   </section>
 
-  <section class="card stack" id="hub">
-    <h2>Extension hub</h2>
+  <section class="card stack" id="hub" hidden={!shown.has("hub")}>
+    <h2 tabindex="-1">Extension hub</h2>
     <p class="small muted">Add tools to Sage from Pi's package library: web search, MCP servers, voice, themes and more. Installing restarts Sage so the package loads.</p>
     <h3>Make your own</h3>
     <p class="small muted">Describe it and Sage builds it in a new session, with no teaching: it writes the files into ~/.sage, checks them, and tells you when to restart. Your own themes appear under Theme.</p>
@@ -376,8 +537,8 @@
     <ExtensionHub />
   </section>
 
-  <section class="card stack" id="files">
-    <h2>Your files</h2>
+  <section class="card stack" id="files" hidden={!shown.has("files")}>
+    <h2 tabindex="-1">Your files</h2>
     <p class="small muted">Everything is plain files on this computer: lessons, your memory (guide.md, learner.md, brain.md, progress.md), your own prompts (study/prompts), activities, visuals and sessions.</p>
     <div class="row">
       <button class="small" disabled={!store.home} onclick={() => openPath(at("study"))}>Study folder</button>
@@ -386,8 +547,8 @@
     </div>
   </section>
 
-  <section class="card" id="keys">
-    <h2>Keys</h2>
+  <section class="card" id="keys" hidden={!shown.has("keys")}>
+    <h2 tabindex="-1">Keys</h2>
     <ul class="small keys">
       <li><kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> new line · <kbd>/</kbd> commands (<kbd>Tab</kbd> completes)</li>
       <li><kbd>Esc</kbd> stop Sage, or skip a question · <kbd>1</kbd>–<kbd>9</kbd> pick an option · <kbd>↑</kbd><kbd>↓</kbd> move</li>
@@ -395,16 +556,30 @@
     </ul>
   </section>
 </div>
+<nav class="toc" aria-label="Settings sections">
+  {#each hits as [id, label] (id)}
+    <a href="#{id}" class:on={current === id} aria-current={current === id ? "location" : undefined}
+      onclick={e => { e.preventDefault(); jump(id); }}>{label}</a>
+  {/each}
+</nav>
+</div>
 </div>
 
 <style>
   /* Swiss layout: numbered sections on hairline rules instead of boxed cards. */
-  /* Contents on the left, sections scrolling on the right. Narrow windows: the contents become a row on top. */
-  .settings { display: grid; grid-template-columns: 12rem minmax(0, 1fr); height: 100%; min-height: 0; }
+  .settings { container: settings / inline-size; height: 100%; min-height: 0; }
+  .settings-layout { display: grid; grid-template: "toc page" minmax(0, 1fr) / 12rem minmax(0, 1fr); height: 100%; }
+  .page { grid-area: page; }
   .page { overflow-y: auto; overflow-x: hidden; height: 100%; min-width: 0; max-width: none; margin-inline: 0; counter-reset: sec; padding-inline: 1.25rem; }
   .page::-webkit-scrollbar { width: 16px; }
   .page > :global(*) { max-width: 48rem; margin-inline: auto; }
-  .page > h1 { font-size: 2rem; padding-bottom: .6rem; border-bottom: 3px solid var(--ink); }
+  .settings-head h1 { font-size: 2rem; padding-bottom: .6rem; border-bottom: 3px solid var(--ink); }
+  .search-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .search-row input { flex: 1 1 12rem; min-width: 0; }
+  .search-status:empty { margin: 0; }
+  .section-picker { display: none; }
+  .search-row input:focus-visible, .section-picker select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .page :is(h1, h2)[tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   section.card { border: none; border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: 1.2rem 0 .4rem; }
   section > h2 { display: flex; align-items: baseline; gap: .7rem; font-size: 1.2rem; }
   section > h2::before { counter-increment: sec; content: counter(sec, decimal-leading-zero); font: 600 .78rem var(--display); color: var(--block); letter-spacing: .08em; }
@@ -419,27 +594,33 @@
   .code { font: 700 1.4rem var(--mono); letter-spacing: .15em; padding: .2rem .6rem; border: 1px dashed var(--ink); border-radius: var(--r); }
   .providers { list-style: none; margin: 0; padding: 0; max-height: 24rem; overflow-y: auto; }
   .providers li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
-  .pname { font-weight: 600; }
+  .pname { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
   .tag.ok { color: var(--on-accent, var(--ink)); background: var(--accent); }
   .keyrow { flex-basis: 100%; }
   .out { background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: .2rem; padding: .5rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; }
   .tabs button.on { background: var(--accent-soft); border-color: var(--ink); }
   .mem { font-family: var(--mono, ui-monospace, monospace); font-size: .85rem; }
+  .notes { display: grid; gap: .5rem; }
+  .note { border: 1px solid var(--line); border-radius: var(--r); padding: .55rem .7rem; display: grid; gap: .3rem; }
+  .note p { margin: 0; }
+  .cat { padding: .05rem .45rem; border-radius: 999px; background: var(--accent-soft); color: var(--ink); font-weight: 600; text-transform: capitalize; }
+  .guide { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .8rem; max-height: 22rem; overflow: auto; }
+  .danger { color: var(--bad, #b42318); border-color: currentColor; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem 1rem; }
   .grid2 label { display: grid; gap: .3rem; font-weight: 600; font-size: .9rem; }
   .loaded { list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; }
   .keys { padding-left: 1rem; line-height: 2; }
   /* Section jump links: stay at the top while the page scrolls. */
-  .toc { display: flex; flex-direction: column; gap: .1rem; padding: 1.4rem .9rem 1rem 0; overflow-y: auto; border-right: 1px solid var(--line); margin-right: 1.5rem; }
-  .toc-title { font: 600 .7rem/1.2 var(--display); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); margin: 0 0 .6rem .6rem; }
+  .toc { grid-area: toc; display: flex; flex-direction: column; gap: .1rem; padding: 1.4rem .9rem 1rem .25rem; overflow-y: auto; border-right: 1px solid var(--line); margin-right: 1.5rem; }
   .toc a { color: var(--muted); text-decoration: none; font-weight: 500; font-size: .9rem; padding: .32rem .6rem; border-radius: var(--r); border-left: 3px solid transparent; }
   .toc a:hover, .toc a:focus-visible { color: var(--ink); background: var(--accent-soft); }
   .toc a.on { color: var(--ink); font-weight: 600; border-left-color: var(--accent); background: var(--accent-soft); }
   section { scroll-margin-top: 1rem; }
-  @media (max-width: 760px) {
-    .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .toc { flex-direction: row; flex-wrap: wrap; border-right: none; border-bottom: 1px solid var(--line); margin: 0; padding: .5rem 0; }
-    .toc-title { display: none; }
+  @container settings (max-width: 44rem) {
+    .settings-layout { grid-template: "page" minmax(0, 1fr) / minmax(0, 1fr); }
+    .toc { display: none; }
+    .section-picker { display: grid; gap: .25rem; }
+    .section-picker select { width: 100%; }
   }
   .field { display: flex; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; }
   .field .label { min-width: 8rem; font-weight: 600; font-size: .9rem; }

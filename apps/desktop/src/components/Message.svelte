@@ -5,17 +5,22 @@
   import { tts, SKIP } from "../lib/tts.svelte.ts";
   import Dock from "./Dock.svelte";
   import Whiteboard from "./Whiteboard.svelte";
+  import StudyWidget from "./StudyWidget.svelte";
+  import { activityWidget } from "../../../sage/study-widgets.ts";
   import { teaches } from "../lib/board.ts";
   import type { Rec } from "../lib/pi.ts";
 
-  let { m, results, live = false }: { m: Rec; results: Record<string, Rec>; live?: boolean } = $props();
+  let { m, results, live = false, editable = false }: { m: Rec; results: Record<string, Rec>; live?: boolean; editable?: boolean } = $props();
+  // Your last message can be edited: Sage goes back to just before it and answers the new text (store.editLast).
+  let editing = $state(false), draft = $state("");
+  const saveEdit = () => { const t = draft.trim(); if (!t) return; editing = false; void store.editLast(t); };
 
   // Plain labels for the tutor's tools; anything else (your own extensions) shows its tool name.
   const LABEL: Record<string, string> = {
     read: "Read a file", write: "Wrote a file", edit: "Edited a file", bash: "Ran a command", grep: "Searched files", find: "Found files", ls: "Listed a folder",
     visual: "Made a visual", web: "Read a web page", browse: "Showed a web page", delegate: "Asked a helper", set_plan: "Planned the lesson", checkpoint: "Checked progress", grade: "Graded your answer",
     quiz: "Asked a quiz question", ask_question: "Asked a question", activity: "Made an activity", teach_back: "Asked you to explain", lesson_check: "Checked you are following",
-    start_practice: "Started practice", final_test: "Final test", exit_check: "Exit check",
+    start_practice: "Started practice", final_test: "Final test", exit_check: "Exit check", test_out: "Test-out quiz", skip_node: "Skipped ahead", question_set: "Question set", choose: "Choice",
   };
   const brief = (args: Rec) => {
     const v = args?.path ?? args?.command ?? args?.title ?? args?.question ?? args?.task ?? args?.query ?? "";
@@ -47,8 +52,9 @@
   const said = $derived(m.role === "assistant" ? textOf(m.content).trim() : "");
   const board = $derived(key ? store.boards[key] : undefined);
   // A question Sage asked (apps/sage/activities.ts QUESTION_TOOLS) stays readable once it is done, with what a full answer shows.
-  const ASKED = ["quiz", "ask_question", "activity", "teach_back", "lesson_check"];
-  const asked = (t: ToolRun) => ASKED.includes(t.name) && !!t.result && !t.isError && !!(t.args?.question || t.args?.topic);
+  // A stopped one stays too (a session switch): it is asked again when the learner comes back.
+  const ASKED = ["quiz", "ask_question", "activity", "teach_back", "lesson_check", "choose"];
+  const asked = (t: ToolRun) => ASKED.includes(t.name) && !!t.result && !!(t.args?.question || t.args?.topic);
   /** The question, its answer key and how it went, as text for a whiteboard walkthrough of solving it. */
   function questionText(t: ToolRun, id: string) {
     const a = t.args, v = t.result?.details?.verdict, mine = v?.answer ?? store.sent[id]?.text;
@@ -62,7 +68,15 @@
 {#if m.role === "user"}
   <div class="user">
     {#each images(m.content) as img}{@const src = `data:${img.mimeType};base64,${img.data}`}<button class="thumb" title="Show full size" onclick={() => (store.preview = src)}><img {src} alt="Attached by you" /></button>{/each}
-    {#if textOf(m.content)}<div class="bubble"><Md text={textOf(m.content)} /></div>{/if}
+    {#if editing}
+      <div class="edit">
+        <!-- svelte-ignore a11y_autofocus (the learner just pressed Edit) -->
+        <textarea rows={Math.min(10, draft.split(String.fromCharCode(10)).length + 1)} bind:value={draft} autofocus aria-label="Edit your message"
+          onkeydown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(); } else if (e.key === "Escape") editing = false; }}></textarea>
+        <div class="row"><button class="small quiet" onclick={() => (editing = false)}>Cancel</button><button class="small primary" disabled={!draft.trim()} onclick={saveEdit}>Send edit</button></div>
+      </div>
+    {:else if textOf(m.content)}<div class="bubble"><Md text={textOf(m.content)} /></div>{/if}
+    {#if editable && !editing}<button class="tiny quiet editbtn" title="Edit your message and get a new reply" onclick={() => { draft = textOf(m.content); editing = true; }}>Edit</button>{/if}
   </div>
 {:else if m.role === "assistant"}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the reading cursor also moves with the bar's buttons and slider) -->
@@ -90,14 +104,48 @@
           <pre class="tiny">{JSON.stringify(t.args, null, 2)}</pre>
           {#if t.result ?? t.partial}<pre class="tiny out">{textOf((t.result ?? t.partial)?.content)}</pre>{/if}
         </details>
+        {#if t.name === "show_study_widget" && t.result}
+          {#key `${store.state.sessionId}:${b.id}`}
+            <StudyWidget descriptor={t.result.details?.studyWidget} fallback={textOf(t.result.content)} />
+          {/key}
+        {/if}
+        {@const practice = t.name === "activity" ? activityWidget(b.id, t.args) : undefined}
+        {#if practice}
+          <!-- An inline activity (apps/sage/study-widgets.ts): its Submit answers the question card below. -->
+          {#key `${store.state.sessionId}:${b.id}`}
+            <StudyWidget descriptor={practice} ask={store.dialogs.find(d => d.ask && d.tool === b.id)} />
+          {/key}
+        {/if}
         {@const v = t.result?.details?.verdict}
         {#if v}
-          <div class="verdict {v.label}" role="note">
+          <!-- Hover (or focus) the mark to see why: the independent grader's reason. -->
+          <div class="verdict {v.label}" role="note" title={v.why ?? ""}>
             <span class="vm" aria-hidden="true">{v.label === "correct" ? "✓" : v.label === "partly" ? "◐" : "✕"}</span>
             <strong>{v.label === "correct" ? "Correct" : v.label === "partly" ? "Partly right" : "Not quite"}</strong>
             <span class="vs">{v.score}/100</span>
             {#if v.answer}<span class="va">· you said “{v.answer.length > 80 ? v.answer.slice(0, 80) + "…" : v.answer}”</span>{/if}
+            {#if v.why}<span class="why small">{v.why}</span>{/if}
           </div>
+        {/if}
+        {@const set = t.result?.details?.set}
+        {#if !Array.isArray(set) && t.result && Array.isArray(t.args?.questions) && !store.dialogs.some(d => d.ask && d.tool === b.id)}
+          <!-- A test's questions stay readable after it is sent (its marks come with the review at the end). -->
+          <details class="asked">
+            <summary class="tiny muted">{LABEL[t.name] ?? "Questions"}: <span class="arg">{t.args.title ?? `${t.args.questions.length} questions`}</span></summary>
+            <ol class="small">{#each t.args.questions as qq}<li><Md text={qq.question} inline /></li>{/each}</ol>
+          </details>
+        {/if}
+        {#if Array.isArray(set)}
+          <ol class="set" aria-label="Your results">
+            {#each set as s}
+              <li class="verdict {s.label}" title={s.why ?? ""}>
+                <span class="vm" aria-hidden="true">{s.label === "correct" ? "✓" : s.label === "partly" ? "◐" : s.label === "wrong" ? "✕" : "?"}</span>
+                <span class="sq"><Md text={s.question} inline />{#if s.answer}<span class="va"> · you said “{s.answer.length > 80 ? s.answer.slice(0, 80) + "…" : s.answer}”</span>{/if}</span>
+                {#if s.score !== undefined}<span class="vs">{s.score}/100</span>{/if}
+                {#if s.why}<span class="why small">{s.why}</span>{/if}
+              </li>
+            {/each}
+          </ol>
         {/if}
         {@const q = store.dialogs.find(d => d.ask && d.tool === b.id)}
         {#if q}<Dock d={q} />{/if}
@@ -154,11 +202,22 @@
 <style>
   .verdict { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; margin: .4rem 0 .7rem; padding: .4rem .75rem; border-radius: 0 var(--r) var(--r) 0; border-left: 4px solid var(--accent); background: var(--accent-soft); font-size: .92rem; }
   .verdict.partly { border-left-color: var(--sun); background: var(--prec-soft); } .verdict.wrong { border-left-color: var(--block); background: var(--block-soft); }
+  .verdict { position: relative; }
+  .verdict .why { display: none; flex-basis: 100%; color: var(--ink); }
+  .verdict:hover .why, .verdict:focus .why, .verdict:focus-within .why { display: block; }
+  .set { list-style: none; padding: 0; margin: .4rem 0 .7rem; display: grid; gap: .3rem; }
+  .set .verdict { margin: 0; }
+  .set .sq { flex: 1; min-width: 0; }
   .verdict strong { font-family: var(--display); font-weight: 600; letter-spacing: .01em; }
   .vm { width: 1.35rem; height: 1.35rem; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .78rem; background: var(--accent); color: var(--on-accent); }
   .partly .vm { background: var(--sun); color: #1c1b18; border-radius: 0; } .wrong .vm { background: var(--block); color: var(--surface); border-radius: .15rem; }
   .vs { font: 600 .85rem var(--display); color: var(--muted); font-variant-numeric: tabular-nums; } .va { color: var(--muted); font-size: .85rem; }
   .user { display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; margin: 1.6rem 0; }
+  .edit { width: min(80%, 40rem); display: grid; gap: .35rem; }
+  .edit textarea { width: 100%; font: inherit; }
+  .edit .row { justify-content: flex-end; }
+  .editbtn { opacity: 0; transition: opacity .15s; }
+  .user:hover .editbtn, .editbtn:focus-visible { opacity: 1; }
   .bubble { background: var(--bubble, var(--accent-soft)); border-radius: .9rem .9rem .2rem .9rem; padding: .55rem 1rem; max-width: 80%; }
   .bubble :global(p) { margin: .25rem 0; }
   .thumb { padding: 0; border: none; background: none; cursor: zoom-in; }

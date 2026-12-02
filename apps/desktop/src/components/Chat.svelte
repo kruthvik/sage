@@ -11,12 +11,14 @@
   import { teaches } from "../lib/board.ts";
   import { textOf } from "../lib/store.svelte.ts";
 
+  let { compact = false }: { compact?: boolean } = $props();
   let scroller: HTMLElement | undefined = $state();
   let stick = true;
 
   // toolResult messages render inside their tool call, so they are not rows of their own.
   // Hidden notes for the tutor stay hidden, except side questions asked while a question waited: they show where asked.
   const rows = $derived(store.messages.filter(m => m.role !== "toolResult" && !(m.role === "custom" && m.display === false && !(m.customType === "sage-side" && m.details?.q))));
+  const lastUser = $derived(rows.map(m => m.role === "user" && !m.customType).lastIndexOf(true));
   const results = $derived(Object.fromEntries(store.messages.filter(m => m.role === "toolResult").map(m => [m.toolCallId, m])));
   // Tutor questions show inside the reply that asked them (Message.svelte); one with no reply on screen (asked again
   // by /sage-resume) shows at the end of the chat. Other dialogs dock above the message box.
@@ -52,6 +54,8 @@
     if (store.prefs.boardView && !store.boards[store.stage]?.open && t?.key) store.walk(t.key, t.said);
   }
   const staged = $derived(store.prefs.boardView ? store.boards[store.stage] : undefined);
+  // Sending a message always brings the chat to the bottom, so your message and the reply are in view.
+  $effect(() => { if (store.pending) { stick = true; void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight })); } });
   const onScroll = () => { if (scroller) stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80; };
 </script>
 
@@ -77,11 +81,11 @@
       <p class="sub muted small">What do you want to learn? Sage teaches first, then checks what you understood.</p>
       {#if store.auth && !store.auth.providers.some(p => p.ready)}
         <!-- First start: no model service yet. Sign-in happens inside the app (Settings → Accounts). -->
-        <div class="first card small"><span>To start, sign in to a model service, or paste an API key.</span>
+        <div class="first card small"><span>Connect a model service to start your first lesson. You can sign in or use an API key.</span>
           <button class="primary small" onclick={() => (store.view = "settings")}>Sign in</button></div>
       {/if}
     {/if}
-    {#each rows as m, i (i)}<Message {m} {results} />{/each}
+    {#each rows as m, i (i)}<Message {m} {results} editable={i === lastUser && !store.pending} />{/each}
     {#if store.live}<Message m={store.live} {results} live />{/if}
     {#if loose}<Dock d={loose} />{/if}
     {#each store.side as s (s.id)}
@@ -90,7 +94,13 @@
       {#if s.a === undefined}<div class="side-a muted small"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Sage is answering…</div>
       {:else}<div class="side-a" class:err={s.error}><Md text={s.a} /></div>{/if}
     {/each}
-    {#if store.busy && !store.live}<div class="working muted small" aria-live="polite"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Sage is working</div>{/if}
+    {#if store.pending}
+      <div class="user pending" aria-label="Your message, sending">
+        {#each store.pending.images as src}<img class="thumb" {src} alt="Attached by you" />{/each}
+        {#if store.pending.text}<div class="bubble">{store.pending.text}</div>{/if}
+      </div>
+    {/if}
+    {#if store.activity.state === "working"}<div class="working muted small" role="status" aria-live="polite"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> {store.activity.label}</div>{/if}
   </div>
 </div>
 
@@ -103,7 +113,7 @@
   {/if}
   {#each Object.entries(store.widgets) as [k, lines] (k)}<pre class="widget tiny">{lines.join("\n")}</pre>{/each}
   {#if docked}<Dock d={docked} />{/if}
-  <Composer />
+  <Composer {compact} />
   {#if empty}
     <div class="starters">
       {#each STARTERS as [label, text, hint] (label)}<button class="small starter" title={hint} onclick={() => start(text)}>{label}</button>{/each}
@@ -114,10 +124,10 @@
 
 <style>
   .scroll { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; }
-  /* Whiteboard view: the board gets about two thirds of the height; the chat, questions and message box stay below. */
-  .stage { flex: 2 1 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
+  /* Whiteboard view: the board takes all the free height; the chat is a short scrolling strip above the message box. */
+  .stage { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
   .stage > :global(.wb) { width: 100%; }
-  .scroll.under { flex: 1 1 0; }
+  .scroll.under { flex: 0 1 auto; max-height: 22vh; }
   .mode { align-self: flex-end; flex-shrink: 0; margin: .25rem .75rem 0; color: var(--muted); }
   .mode.on { color: var(--ink); background: var(--accent-soft); }
   .error { border-left: 4px solid var(--block); background: var(--block-soft); padding: .4rem .75rem; border-radius: 0 var(--r) var(--r) 0; }
@@ -136,6 +146,7 @@
   .side-q { margin: 1rem 0 .5rem auto; width: fit-content; max-width: 80%; background: var(--bubble, var(--accent-soft)); border-radius: .9rem .9rem .2rem .9rem; padding: .45rem .9rem; }
   .side-q :global(p) { margin: .1rem 0; }
   .side-a { font-family: var(--reading, var(--font)); margin-bottom: 1rem; } .side-a.err { color: var(--block); }
+  .pending { opacity: .7; }
   .working { padding: .5rem 0; display: flex; align-items: center; gap: .55rem; }
   .loading { display: grid; justify-items: center; gap: .6rem; }
   .spinner { width: 1.6rem; height: 1.6rem; border: 3px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin .8s linear infinite; }

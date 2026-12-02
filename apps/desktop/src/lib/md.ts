@@ -22,7 +22,9 @@ export function math(tex: string, display: boolean): string {
 }
 
 // GitHub-style callouts: "> [!IMPORTANT]" opens an outlined block (the tutor's one load-bearing idea per message).
-const CALLOUT = /<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:<br>|\s)*/gi;
+// Each kind shows a small label so the learner can scan a lesson by what each block is.
+const CALLOUT = /<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|EXAMPLE|DEFINITION|RULE|MISTAKE|SUMMARY)\](?:<br>|\s)*/gi;
+const LABEL: Record<string, string> = { note: "Note", tip: "Tip", important: "Key idea", warning: "Watch out", caution: "Careful", example: "Example", definition: "Definition", rule: "Rule", mistake: "Common mistake", summary: "Summary" };
 
 /** Markdown → safe HTML with typeset maths. HTML comments (the tutor's hidden source notes) are dropped. */
 export function md(src: string, inline = false): string {
@@ -33,7 +35,7 @@ export function md(src: string, inline = false): string {
     return `\u0000${slots.length - 1}\u0000`;
   });
   const html = inline ? marked.parseInline(text, { async: false }) : marked.parse(text, { async: false });
-  return html.replace(/<table>/g, '<div class="table"><table>').replace(/<\/table>/g, "</table></div>").replace(CALLOUT, (_, kind: string) => `<blockquote class="callout ${kind.toLowerCase()}"><p>`).replace(/\u0000(\d+)\u0000/g, (_, i) => slots[Number(i)]!);
+  return html.replace(/<table>/g, '<div class="table"><table>').replace(/<\/table>/g, "</table></div>").replace(CALLOUT, (_, kind: string) => `<blockquote class="callout ${kind.toLowerCase()}"><span class="callout-label">${LABEL[kind.toLowerCase()]}</span><p>`).replace(/==([^=\n<]{1,200})==/g, "<mark>$1</mark>").replace(/\u0000(\d+)\u0000/g, (_, i) => slots[Number(i)]!);
 }
 
 export { esc };

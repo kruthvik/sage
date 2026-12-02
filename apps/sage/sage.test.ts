@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt } from "./mastery.ts";
@@ -75,30 +75,52 @@ test("nodes go strictly in plan order, whatever the prerequisites say", async ()
   expect(nextNode([{ title: "a" }, { title: "b", done: true }, { title: "c" }], 2)).toBe(0); // an earlier node left open comes back last
 });
 
-test("variety: every graded result lists formats and kinds, names a run of the same format and suggests the next; nothing is refused", async () => {
+test("variety: no counts or quota; repeated ideas are listed, and only a long run of one format gets a gentle note", async () => {
   const { startAttempt, scoreAttempt, formatOf, nextFormat } = await import("./activities.ts");
-  const lesson = lessonOf(["Accruals"]);
-  expect(formatOf({ activity: "sequence", question: "Order the entries [interactive: Ledger]" })).toBe("activity");
+  const lesson = lessonOf(["Limits"]);
+  expect(formatOf({ activity: "sequence", question: "Order the steps [interactive: Steps]" })).toBe("activity");
   expect(formatOf({ activity: "mcq", question: "?" })).toBe("quiz");
-  const first = scoreAttempt(lesson, startAttempt(lesson, "why", "Why accrue wages?", "matching"), 65, false);
-  expect(first).toContain("formats so far ask_question ×1; not used here yet: quiz, activity, teach_back");
-  expect(first).toContain("Suggested next: quiz (multiple choice)"); // least used, not the last one; teach-back waits
-  expect(first).toContain("not yet: quiz, kind=recall");
-  expect(first).toContain('Already asked here (do not reuse these ideas): "Why accrue wages?"');
-  // Typed answers in a row (each a different kind) are still the same task to the learner: the hint says so and steers away.
-  scoreAttempt(lesson, startAttempt(lesson, "apply", "Record unpaid wages", "debit wages"), 90, false);
-  const third = scoreAttempt(lesson, startAttempt(lesson, "compare", "Accrual vs deferral?", "timing"), 90, false);
-  expect(third).toContain("The last 3 were all ask_question (typed answer)");
+  const first = scoreAttempt(lesson, startAttempt(lesson, "why", "Why does the limit exist?", "both sides agree"), 65, false);
+  expect(first).toContain('Already asked on node 1 (test a new facet; do not reuse these ideas): "Why does the limit exist?"');
+  expect(first).not.toMatch(/×\d|Suggested next|one in three/);
+  expect(scoreAttempt(lesson, startAttempt(lesson, "apply", "Find the limit at 2", "4"), 90, false)).not.toContain("The last");
+  // A third typed answer in a row: a note that another format may fit, never an order.
+  const third = scoreAttempt(lesson, startAttempt(lesson, "compare", "Limit vs value?", "may differ"), 90, false);
+  expect(third).toContain("The last 3 on node 1 were all ask_question (typed answer)");
+  expect(third).toContain("if this format is still the best test, keep it");
   expect(nextFormat(lesson, 0)).toBe("quiz");
-  scoreAttempt(lesson, startAttempt(lesson, "mcq", "Which is accrued?", "wages"), 100, false);
-  expect(nextFormat(lesson, 0)).toBe("activity"); // never used, and not the last
   // The same note is in the tutor's prompt every turn, not only after an answer.
   const { lessonStore } = await import("./lesson.ts");
   const { tutorPrompt } = await import("./sage.ts");
   const study = join(home, "variety-study");
   lesson.nodes[0]!.taughtAt = new Date().toISOString();
   lessonStore(study).save(lesson);
-  expect(tutorPrompt(study)).toContain("Suggested next: activity (interactive page");
+  expect(tutorPrompt(study)).toContain("The last 3 on node 1");
+});
+
+test("prompt: cram and PTASD sections only in those lessons, stage hints, and lesson tools follow the stage", async () => {
+  const { scopePrompt, tutorPrompt } = await import("./sage.ts");
+  const { hiddenTools, lessonStore } = await import("./lesson.ts");
+  const base = "intro\n## Teaching\nteach\n## PTASD lessons (`/ptasd`)\nptasd rules\n## Cram lessons (`/cram`)\ncram rules\n## Tools\ntools";
+  expect(scopePrompt(base)).toBe("intro\n## Teaching\nteach\n## Tools\ntools");
+  expect(scopePrompt(base, { ...lessonOf(["a"]), mode: "cram" })).toContain("cram rules");
+  expect(scopePrompt(base, { ...lessonOf(["a"]), mode: "cram" })).not.toContain("ptasd rules");
+  // The real prompt: a normal lesson carries neither mode's section, and the size stays in check.
+  const study = join(home, "scope-study");
+  lessonStore(study).save(lessonOf(["Limits", "Derivatives"]));
+  const prompt = tutorPrompt(study);
+  expect(prompt).not.toContain("## Cram lessons");
+  expect(prompt).not.toContain("## PTASD lessons");
+  expect(prompt).toContain("reach for map");                // teaching stage: the tools that help while teaching
+  expect(prompt.length).toBeLessThan(40_000); // detailed on purpose; mode sections still drop out
+  // Stage tools: none before a plan or while it is a draft; pretest / exit_check / test_out only where they apply.
+  expect(hiddenTools(undefined).has("quiz")).toBe(true);
+  expect(hiddenTools({ ...lessonOf(["a"]), planDraft: true }).has("lesson_check")).toBe(true);
+  const running = hiddenTools(lessonOf(["a"]));
+  expect([...running].sort()).toEqual(["exit_check", "pretest", "test_out"]);
+  expect(hiddenTools({ ...lessonOf(["a"]), test: { id: "t", node: 0, startedAt: "", out: true } }).has("test_out")).toBe(false);
+  lessonStore(study).save({ ...lessonOf(["Limits"]), planDraft: true });
+  expect(tutorPrompt(study)).toContain("DRAFT under discussion");
 });
 
 test("final test: needs complete practice, stays silent, a fail keeps the node open and blocks a quick retake", async () => {
@@ -252,9 +274,21 @@ test("tools: MCQ graded by host, grade only accepts real ungraded open answers, 
   expect(shown[0]).toBe("sage-browser");
   expect(readFileSync(JSON.parse(shown[1]!).file, "utf8")).toContain("window.sage={submit");
   expect(act).toContain("Independent grade: 95/100");
-  const tpl = await run("activity", { kind: "sequence", title: "Order the steps", question: "Order", expected: "", template: "order", data: { items: ["a", "b"] } }, { ...rpc, ui: { ...rpc.ui, editor: async () => "1. a\n2. b" } });
+  const tpl = await run("activity", { kind: "classify", title: "Match terms", question: "Match", expected: "", template: "match", data: { left: ["a"], right: ["b"] } }, { ...rpc, ui: { ...rpc.ui, editor: async () => "a → b" } });
   expect(tpl).toContain("Independent grade");
   expect(readFileSync(JSON.parse(shown.at(-1)!).file, "utf8")).toContain("Submit to Sage");
+  // order is inline in the chat (study-widgets.ts): no page, the same grading, and a checked descriptor first
+  const pages = shown.length, prompts: string[] = [];
+  const inline = { ...rpc, ui: { ...rpc.ui, editor: async (p: string) => { prompts.push(p); return "1. a\n2. b"; } } };
+  const order = { kind: "sequence", title: "Order the steps", question: "Order", expected: "a then b", template: "order", data: { items: ["a", "b"] } };
+  expect(await run("activity", order, inline)).toContain("Independent grade");
+  expect(shown.length).toBe(pages);
+  expect(prompts[0]).toContain("activity above");
+  const attempts = lessonStore(study).load()!.attempts.length;
+  expect(await run("activity", { ...order, data: { items: ["only one"] } }, inline)).toContain("was not shown");
+  expect(prompts).toHaveLength(1); // an invalid revision never replaces the working one with a waiting question
+  expect(await run("activity", order, { ...inline, ui: { ...inline.ui, editor: async () => "[revise activity] make it harder" } })).toContain('asked to change this activity: "make it harder"');
+  expect(lessonStore(study).load()!.attempts.length).toBe(attempts); // a change request is never graded
   await run("set_plan", { nodes: ["Intro", "Limits", "Power rule"] }, ui("Looks good, start"));
   const saved = lessonStore(study).load()!;
   expect(saved.nodes.map(x => x.title)).toEqual(["Intro", "Limits", "Power rule"]);
@@ -306,20 +340,27 @@ test("cram tools: exit_check records unanswered questions as misses and reports 
   expect(existsSync(join(study, "report-calc.md")) && readFileSync(join(study, "report-calc.md"), "utf8")).toContain("Cram report");
 });
 
-test("after a graded answer the tutor is made to continue once, instead of stopping on feedback", async () => {
-  const { lessonFeatures, CONTINUE_NOTE } = await import("./lesson.ts");
+test("in a running lesson the tutor is made to continue instead of stopping after teaching or feedback", async () => {
+  const { lessonFeatures, lessonStore, CONTINUE_NOTE } = await import("./lesson.ts");
+  const study = join(home, "continue-study");
   const on = new Map<string, (e: any, ctx?: any) => any>();
-  lessonFeatures(join(home, "continue-study"))({ on: (name: string, fn: any) => on.set(name, fn), registerCommand: () => {}, registerTool: () => {} } as any);
+  lessonFeatures(study)({ on: (name: string, fn: any) => on.set(name, fn), registerCommand: () => {}, registerTool: () => {} } as any);
   const settle = (said = "Correct!") => on.get("agent_before_settle")!({ entries: [], outcome: "completed", context: { canContinue: true, llmMessages: [{ role: "assistant", content: [{ type: "text", text: said }] }] } });
-  expect(settle()).toBeUndefined();                                         // nothing graded: no nudge
-  on.get("tool_execution_end")!({ toolName: "ask_question", isError: false });
-  expect(settle()).toMatchObject({ continue: true, entries: [{ content: CONTINUE_NOTE, display: false }] });
-  expect(settle()).toBeUndefined();                                         // only once, so it can't loop
-  on.get("tool_execution_end")!({ toolName: "ask_question", isError: false });
-  on.get("tool_execution_start")!({ toolName: "ask_question" });            // it already moved on by itself
-  expect(settle()).toBeUndefined();
-  on.get("tool_execution_end")!({ toolName: "checkpoint", isError: false });
-  expect(settle("Now: why does dormir become durmiendo?")).toBeUndefined(); // ended on a question to the learner: waiting is right
+  const nudged = { continue: true, entries: [{ content: CONTINUE_NOTE, display: false }] };
+  expect(settle()).toBeUndefined();                                         // no lesson: plain chat ends normally
+  const lesson = lessonOf(["Gerundio", "Ser y estar"]);
+  lessonStore(study).save(lesson);
+  expect(settle("So the gerund ends in -ando or -iendo.")).toMatchObject(nudged); // taught, then stopped: nudge, even with no tool called
+  expect(settle()).toMatchObject(nudged);
+  expect(settle()).toMatchObject(nudged);
+  expect(settle()).toBeUndefined();                                         // capped, so it can't loop forever
+  on.get("tool_execution_start")!({ toolName: "ask_question" });            // progress resets the cap
+  expect(settle()).toMatchObject(nudged);
+  on.get("input")!({});                                                     // so does a new learner message
+  expect(settle()).toMatchObject(nudged);
+  expect(settle("Now: why does the limit exist?")?.entries.at(-1).content).toContain("goes through a tool"); // a question typed into the chat: ask it with a tool
+  lessonStore(study).save({ ...lesson, nodes: lesson.nodes.map(n => ({ ...n, done: true })) });
+  expect(settle("You finished the plan.")).toBeUndefined();                 // lesson over: nothing to continue
 });
 
 test("sage-active: checkpoint advances by itself when mastered and names the gaps when not, with no menu", async () => {
@@ -332,7 +373,7 @@ test("sage-active: checkpoint advances by itself when mastered and names the gap
   const ctx = { hasUI: true, ui: { select: async () => { throw new Error("no menus in a sage-active lesson"); }, notify: () => {}, setStatus: () => {} } };
   const run = async (name: string, args: any) => (await tools.get(name).execute("1", args, undefined, undefined, ctx)).content[0].text as string;
   lessonStore(study).save(lessonOf(["Gerundio", "Ser y estar"]));
-  expect(await run("set_plan", { nodes: ["Gerundio", "Ser y estar"] })).toContain("start straight away");
+  expect(await run("set_plan", { nodes: ["Gerundio", "Ser y estar"], agreed: true })).toContain("start straight away");
   expect(await run("checkpoint", { summary: "ok" })).toContain("Still needed");
   const lesson = lessonStore(study).load()!;
   for (const activity of ["mcq", "apply", "why"] as const) scoreAttempt(lesson, startAttempt(lesson, activity, "q", "a"), 90, false);
@@ -343,6 +384,48 @@ test("sage-active: checkpoint advances by itself when mastered and names the gap
   expect(advanced).toContain("Now on node 2: Ser y estar");
   expect(advanced).toContain('Open the node with ONE quick question on earlier node 1 ("Gerundio")');
   expect(lessonStore(study).load()!.current).toBe(1);
+});
+
+test("plan review: a first plan is a draft discussed in chat, and starts only once the learner agrees", async () => {
+  const { lessonFeatures, lessonStore } = await import("./lesson.ts");
+  const study = join(home, "review-study");
+  const tools = new Map<string, any>();
+  let settle: any;
+  lessonFeatures(study)({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, sendUserMessage: () => {},
+    on: (e: string, h: any) => { if (e === "agent_before_settle") settle = h; return () => {}; } } as any);
+  const ctx = { hasUI: true, ui: { select: async () => { throw new Error("the plan is discussed in chat, not in a menu"); }, notify: () => {}, setStatus: () => {} } };
+  const setPlan = async (args: any) => (await tools.get("set_plan").execute("1", args, undefined, undefined, ctx)).content[0].text as string;
+  lessonStore(study).save(lessonOf(["Derivatives", "Limits"]));
+  const draft = await setPlan({ nodes: ["Derivatives", "Limits"] });
+  expect(draft).toContain("nothing is taught yet");
+  expect(draft).not.toContain("Now on node");
+  expect(lessonStore(study).load()!.planDraft).toBe(true);
+  // The reply that shows the plan may end without a question mark: no nudge to start teaching.
+  const reply = { role: "assistant", content: [{ type: "text", text: "Here is the plan. Tell me what to change." }] };
+  expect(settle({ outcome: "completed", entries: [], context: { canContinue: true, llmMessages: [reply] } })).toBeUndefined();
+  expect(await setPlan({ nodes: ["Limits", "Derivatives"] })).toContain("nothing is taught yet"); // revised: still a draft
+  const go = await setPlan({ nodes: ["Limits", "Derivatives"], agreed: true });
+  expect(go).toContain("start straight away");
+  expect(lessonStore(study).load()!.planDraft).toBeUndefined();
+});
+
+test("one lesson per session: a new session starts with no lesson and its own resources", async () => {
+  const { lessonStore, setSourcesSession } = await import("./lesson.ts");
+  const { listResources } = await import("./resources.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const study = join(home, "per-session-study");
+  try {
+    setSourcesSession("session-a");
+    lessonStore(study).save(lessonOf(["Limits"]));
+    mkdirSync(join(study, "resources", "sessions", "session-a"), { recursive: true });
+    writeFileSync(join(study, "resources", "sessions", "session-a", "notes.md"), "x");
+    expect(listResources(study, lessonStore(study).load()).map(r => r.name)).toEqual(["notes"]); // made before the lesson: still shown
+    setSourcesSession("session-b");
+    expect(lessonStore(study).load()).toBeUndefined();
+    expect(listResources(study, undefined)).toEqual([]);
+    setSourcesSession("session-a");
+    expect(lessonStore(study).load()?.nodes[0]?.title).toBe("Limits");
+  } finally { setSourcesSession(""); }
 });
 
 test("sources: /add-source copies a source file or saves pasted text into ~/.sage/sources", async () => {
@@ -362,7 +445,7 @@ test("sources: /add-source copies a source file or saves pasted text into ~/.sag
   expect(notes.at(-1)).toContain("Not a source file");
 });
 
-test("intake: /cram takes 5 numbered steps, uses every source automatically, and Esc cancels cleanly", async () => {
+test("intake: /cram numbers its steps, goes back a step, uses every source automatically, and Esc cancels cleanly", async () => {
   const { lessonFeatures, lessonStore, sourcesDir } = await import("./lesson.ts");
   const { mkdirSync, writeFileSync } = await import("node:fs");
   const study = join(home, "intake-home", "study");
@@ -370,21 +453,22 @@ test("intake: /cram takes 5 numbered steps, uses every source automatically, and
   for (const f of ["vocab.md", "verbs.txt", "photo.png"]) writeFileSync(join(sourcesDir(study), f), "x");
   const commands = new Map<string, any>(), sent: string[] = [], notes: string[] = [], titles: string[] = [];
   lessonFeatures(study)({ on: () => {}, registerTool: () => {}, registerCommand: (n: string, c: any) => commands.set(n, c), sendUserMessage: (m: string) => sent.push(m) } as any);
-  const answers = ["tomorrow, 1h, no notes", "Seen it, but shaky  ·  full lesson, quicker on the basics", "About 3 hours", "Strict  ·  5 right answers (90+), 3 kinds of question, last 2 in a row  (recommended for exams)"];
+  const shaky = "Seen it, but shaky  ·  full lesson, quicker on the basics";
+  const answers = ["tomorrow, 1h, no notes", shaky, "← Back", shaky, "Harder  ·  deeper material, multi-step questions, less help", "About 3 hours", "Strict  ·  5 right answers (90+), 3 kinds of question, last 2 in a row  (recommended for exams)"];
   const ctx = { hasUI: true, ui: {
     input: async (t: string) => { titles.push(t); return answers.shift(); },
     select: async (t: string, o: string[]) => { titles.push(t); const a = answers.shift()!; expect(o).toContain(a); return a; },
     notify: (m: string) => notes.push(m), setStatus: () => {} } };
-  await commands.get("cram").handler("Spanish 4", ctx);
-  expect(titles.map(t => t.split("\n")[0])).toEqual(["Cram  ·  step 2 of 5", "Cram  ·  step 3 of 5", "Cram  ·  step 4 of 5", "Cram  ·  step 5 of 5"]);
+  await commands.get("cram").handler("Statistics", ctx);
+  expect(titles.map(t => t.split("\n")[0])).toEqual([1, 2, 3, 2, 3, 4, 5].map(n => `Cram  ·  step ${n} of 5`)); // Back on step 3 asks step 2 again
   const lesson = lessonStore(study).load()!;
   expect(lesson.files.length).toBe(3);
-  expect(lesson).toMatchObject({ mode: "cram", budget: 180, strictness: "strict", level: "Seen it, but shaky", why: "Exam or test: tomorrow, 1h, no notes" });
+  expect(lesson).toMatchObject({ mode: "cram", budget: 180, strictness: "strict", difficulty: "harder", level: "Seen it, but shaky", why: "Exam or test: tomorrow, 1h, no notes" });
   expect(notes.at(-1)).toContain("using all 3 sources");
   expect(sent.at(-1)).toContain("TEACH node 1: a long, focused lesson");
   // Esc on a later step: nothing new is saved and the learner is told.
   answers.push("Start over"); const before = sent.length;
-  await commands.get("cram").handler("Spanish 4", { ...ctx, ui: { ...ctx.ui, input: async () => "", select: async (_t: string, o: string[]) => o.includes("Start over") ? "Start over" : undefined } });
+  await commands.get("cram").handler("Statistics", { ...ctx, ui: { ...ctx.ui, input: async () => "", select: async (_t: string, o: string[]) => o.includes("Start over") ? "Start over" : undefined } });
   expect(sent.length).toBe(before);
   expect(notes.at(-1)).toContain("Cancelled");
 });
@@ -427,7 +511,7 @@ test("PTASD: preread + pretest before studying; pretest answers never count; stu
   // Before the pretest: no questions, no practice.
   expect(await run("ask_question", { kind: "apply", question: "x", expected: "k" })).toContain("PTASD node");
   expect(await run("start_practice", { summary: "s" })).toContain("PTASD node");
-  expect(await run("pretest", { action: "start" })).toContain("Ask 3 questions");
+  expect(await run("pretest", { action: "start" })).toContain("Ask 3-6 questions ALL AT ONCE in one question_set form");
   typed.push("revenue earned not yet received", "no idea");
   expect(await run("ask_question", { kind: "recall", question: "What is an accrued revenue?", expected: "earned not yet received" })).toContain("Pretest answer recorded");
   expect(await run("ask_question", { kind: "apply", question: "Journal entry for accrued wages?", expected: "Dr Wages expense" })).toContain("Say nothing");
@@ -451,7 +535,7 @@ test("PTASD: preread + pretest before studying; pretest answers never count; stu
   expect(await run("final_test", { action: "finish" })).toContain("No final test is running");
 });
 
-test("PTASD: a pretest with no misses needs only one followed check before practice", async () => {
+test("PTASD: a pretest with no misses goes straight to practice", async () => {
   const { activityTools } = await import("./activities.ts");
   const { lessonStore } = await import("./lesson.ts");
   const study = join(home, "ptasd2-study");
@@ -464,8 +548,6 @@ test("PTASD: a pretest with no misses needs only one followed check before pract
   await run("pretest", { action: "start" });
   for (const k of ["a", "b", "c"]) { typed.push("has " + k); await run("ask_question", { kind: "recall", question: k, expected: k }); }
   expect(await run("pretest", { action: "finish" })).toContain("Nothing missed");
-  typed.push("fine");
-  await run("lesson_check", { question: "finer point", expected: "x" });
   expect(await run("start_practice", { summary: "s" })).toContain("Practice unlocked");
 });
 
@@ -489,7 +571,7 @@ test("learner memory: notes go to learner.md, every 5th rebuilds guide.md, and t
   const tools = new Map<string, any>(), commands = new Map<string, any>(), notes: string[] = [];
   let reply = "# Teaching guide\n## In short\n- Start with a worked example.";
   const inputs: string[] = [];
-  learnerFeatures(study, home, () => {}, async (_c, _s, input) => { inputs.push(input); return reply; })({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: (n: string, c: any) => commands.set(n, c) } as any);
+  learnerFeatures(study, home, () => {}, async (_c, _s, input) => { inputs.push(input); return reply; })({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: (n: string, c: any) => commands.set(n, c), on: () => {} } as any);
   const ctx = { ui: { setStatus: () => {}, notify: (m: string) => notes.push(m) } };
   const note = (s: string) => tools.get("note_learner").execute("1", { note: s }, undefined, undefined, ctx);
   for (let i = 1; i <= 4; i++) await note(`obs ${i}`);
@@ -511,6 +593,101 @@ test("learner memory: notes go to learner.md, every 5th rebuilds guide.md, and t
   expect(prompt).toContain("Lesson sections of normal length");
   expect(prompt).toContain("Start with a worked example");
   expect(prompt).toContain("traced examples worked");
+});
+
+test("drill + question_set: one form, a node with its own method, accuracy goal, confidence, and the checker stops broken questions", async () => {
+  const { activityTools, drillStatus } = await import("./activities.ts");
+  const { lessonStore, methodOf, hiddenTools } = await import("./lesson.ts");
+  const study = join(home, "drill-study");
+  const tools = new Map<string, any>();
+  let checks = 0, problems = '{"problems":[]}';
+  activityTools(study, home, undefined, fakeGrader, async () => { checks++; return problems; })({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, sendUserMessage: () => {} } as any);
+  const typed: string[] = [];
+  const ctx = { hasUI: true, ui: { select: async (_t: string, o: string[]) => o[0], editor: async () => typed.shift() ?? "", setStatus: () => {}, notify: () => {} } };
+  const run = async (name: string, args: any) => (await tools.get(name).execute("1", args, undefined, undefined, ctx));
+  // A teach lesson where node 2 alone is a drill: no lesson needed there, and PTASD stays hidden.
+  const lesson = lessonOf(["Limits", "Derivatives"]);
+  lesson.nodes[1]!.method = "drill"; lesson.current = 1; lesson.goal = 80;
+  lessonStore(study).save(lesson);
+  expect(methodOf(lesson, 0)).toBe("teach");
+  expect(methodOf(lesson, 1)).toBe("drill");
+  expect(hiddenTools(lesson).has("pretest")).toBe(true);
+  const round = { title: "Drill round 1", questions: [
+    { type: "mcq", question: "Slope of x^2 at 1?", options: ["2", "1"], correct: 0 },
+    { type: "open", kind: "apply", question: "Differentiate x^3", expected: "3x^2" },
+    { type: "open", kind: "why", question: "Why is the derivative a limit?", expected: "slope" },
+    { type: "mcq", question: "d/dx of 5?", options: ["0", "5"], correct: 0 },
+  ] };
+  // The checker found a second right option: nothing is shown and the tutor must fix it.
+  problems = '{"problems":[{"n":1,"issue":"option 2 is also defensible"}]}';
+  expect((await run("question_set", round)).content[0].text).toContain("question 1: option 2 is also defensible");
+  problems = '{"problems":[]}';
+  for (let r = 0; r < 2; r++) {
+    typed.push("has 3x^2\n\n[confidence: certain]", "no idea\n\n[confidence: certain]");
+    const res = await run("question_set", round);
+    expect(res.content[0].text).toContain("3/4 right");
+    expect(res.content[0].text).toContain("Sure but wrong");
+    expect(res.details.set).toHaveLength(4);
+  }
+  expect(checks).toBe(3);
+  const saved = lessonStore(study).load()!;
+  expect(saved.attempts.find(a => a.question === "Differentiate x^3")!.answer).toBe("has 3x^2"); // the confidence tag is not part of the answer
+  expect(drillStatus(saved, 1)).toMatchObject({ answers: 8, accuracy: 75, reached: false });
+  // 75% < 80% goal: one more good round reaches it, masters the node, and asks how to go on.
+  typed.push("has 3x^2", "has slope");
+  expect((await run("question_set", round)).content[0].text).toContain("GOAL REACHED");
+  expect(lessonStore(study).load()!.nodes[1]!.shortTermAt).toBeTruthy();
+});
+
+test("habit observer: a finished taught topic is reviewed in the background; repeats count up; skips are ignored; notes can be edited and forgotten", async () => {
+  const { learnerFeatures, parsedNotes, parseNote, formatNote, learnerFile } = await import("./learner.ts");
+  const { lessonStore } = await import("./lesson.ts");
+  const { mkdirSync } = await import("node:fs");
+  const study = join(home, "observer-study"); mkdirSync(study, { recursive: true });
+  // Old notes (no meta) still parse; new ones round-trip.
+  expect(parseNote("- 2026-01-02: likes tables")).toMatchObject({ date: "2026-01-02", category: "", seen: 1, text: "likes tables" });
+  const n = { date: "2026-01-03", category: "slips", seen: 2, from: "Calc › Limits", text: "drops units" };
+  expect(parseNote(formatNote(n))).toEqual(n);
+  let settled: any, replies: string[] = [], inputs: string[] = [], memory = 0;
+  const commands = new Map<string, any>();
+  learnerFeatures(study, home, () => memory++, async (_c, _s, input) => { inputs.push(input); return replies.shift() ?? "# Teaching guide\n## In short\n- Use tables for comparisons."; })(
+    { registerTool: () => {}, registerCommand: (k: string, c: any) => commands.set(k, c), on: (e: string, h: any) => { if (e === "agent_settled") settled = h; } } as any);
+  const ctx = { ui: { setStatus: () => {}, notify: () => {} }, sessionManager: { getBranch: () => [{ type: "message", message: { role: "user", content: "can you show it as a table?" } }] } };
+  const lesson = lessonOf(["Limits", "Derivatives"]);
+  lesson.nodes[1]!.done = true; // skipped, never taught: says nothing about how they learn
+  lesson.attempts.push({ id: "s", node: 1, activity: "apply", question: "skipped q", answer: "x", at: "", score: 0 });
+  lessonStore(study).save(lesson);
+  settled(undefined, ctx); await Bun.sleep(0);
+  expect(inputs).toHaveLength(0);
+  // Node 1 taught and mastered: one review, with its answers and the learner's own words.
+  Object.assign(lesson.nodes[0]!, { taughtAt: "t", shortTermAt: "t", done: true });
+  lesson.attempts.push({ id: "a", node: 0, activity: "apply", question: "Find the limit", answer: "4 (no units)", at: "", score: 60, graded: "units missing" });
+  lessonStore(study).save(lesson);
+  replies.push('{"notes":[{"category":"slips","note":"Drops units on applied problems.","same":null}],"mistakes":["Thinks a limit is the function value."]}');
+  settled(undefined, ctx); await Bun.sleep(5);
+  expect(inputs[0]).toContain("Find the limit");
+  expect(inputs[0]).toContain("can you show it as a table?");
+  expect(inputs[0]).not.toContain("skipped q");
+  expect(parsedNotes(study)).toEqual([expect.objectContaining({ category: "slips", seen: 1, from: "Calc › Limits", text: "Drops units on applied problems." })]);
+  expect(readFileSync(join(study, "progress.md"), "utf8")).toContain("Thinks a limit is the function value.");
+  expect(memory).toBeGreaterThan(0);
+  // Nothing new since: no second review. Ten more answers: reviewed again, and a repeat counts up instead of a duplicate.
+  settled(undefined, ctx); await Bun.sleep(0);
+  expect(inputs.filter(i => i.startsWith("Lesson:"))).toHaveLength(1);
+  const l2 = lessonStore(study).load()!;
+  for (let k = 0; k < 10; k++) l2.attempts.push({ id: `b${k}`, node: 0, activity: "apply", question: `q${k}`, answer: "a", at: "", score: 70 });
+  lessonStore(study).save(l2);
+  replies.push('{"notes":[{"category":"slips","note":"Drops units on applied problems.","same":1}],"mistakes":[]}');
+  settled(undefined, ctx); await Bun.sleep(5);
+  expect(parsedNotes(study)).toEqual([expect.objectContaining({ seen: 2 })]);
+  // Settings: edit, forget one, forget everything.
+  await commands.get("sage-memory-note").handler(JSON.stringify({ action: "edit", index: 0, text: "Leaves out units." }), ctx);
+  expect(parsedNotes(study)[0]!.text).toBe("Leaves out units.");
+  await commands.get("sage-memory-note").handler(JSON.stringify({ action: "forget", index: 0 }), ctx);
+  expect(parsedNotes(study)).toEqual([]);
+  await commands.get("sage-memory-forget-all").handler("", ctx);
+  expect(readFileSync(join(study, "progress.md"), "utf8")).toBe("# Notes\n");
+  expect(readFileSync(learnerFile(study), "utf8")).toContain("## Notes");
 });
 
 test("session menu: rename and duplicate a session file that is not open; paths outside the sessions folder are refused", async () => {
@@ -645,6 +822,49 @@ test("skip: test out (pass = mastered and move on; fail = teach it) or just skip
   expect(notes.at(-1)).toContain("already done");
 });
 
+test("test-out quiz: one call, mixed types, pass needs the mark and a right open answer; skip_node works from chat at any time", async () => {
+  const { activityTools, testOutPassed } = await import("./activities.ts");
+  const { lessonStore } = await import("./lesson.ts");
+  const study = join(home, "testout-study");
+  const tools = new Map<string, any>();
+  activityTools(study, home, undefined, fakeGrader)({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, sendUserMessage: () => {} } as any);
+  const typed: string[] = [], titles: string[] = [];
+  let choose = (o: string[]) => o[0];
+  const ctx = { hasUI: true, ui: { select: async (t: string, o: string[]) => { titles.push(t); return choose(o); }, editor: async (t: string) => { titles.push(t); return typed.shift() ?? ""; }, setStatus: () => {}, notify: () => {} } };
+  const run = async (name: string, args: any) => (await tools.get(name).execute("1", args, undefined, undefined, ctx)).content[0].text as string;
+  const load = () => lessonStore(study).load()!;
+  const quiz = [
+    { type: "mcq", question: "Which is the limit?", options: ["4", "5"], correct: 0 },
+    { type: "open", kind: "apply", question: "Find the limit at 3", expected: "9" },
+    { type: "open", kind: "why", question: "Why can the value differ?", expected: "approach" },
+    { type: "mcq", question: "One-sided?", options: ["yes", "no"], correct: 0 },
+  ];
+  lessonStore(study).save(lessonOf(["Limits", "Derivatives"]));
+  // Not running yet: the tool refuses. The learner asks in chat mid-lesson: skip_node starts it, no lesson first.
+  expect(await run("test_out", { questions: quiz })).toContain("No test-out is running");
+  expect(await run("skip_node", { mode: "test_out" })).toContain("Call test_out now");
+  // Multiple choice only can be guessed: refused before anything is asked.
+  expect(await run("test_out", { questions: [quiz[0], quiz[3], quiz[0]] })).toContain("at least one open or blanks question");
+  typed.push("has 9", "has approach");
+  const passed = await run("test_out", { questions: quiz });
+  expect(titles[0]).toBe("Test-out · 1 of 4\nWhich is the limit?");
+  expect(passed).toContain("Test-out PASSED (4/4 right)");
+  expect(passed).toContain("Now on node 2: Derivatives");
+  expect(load().nodes[0]!.shortTermAt).toBeTruthy();
+  // Right multiple choice but every open answer wrong: not passed, the node gets taught.
+  await run("skip_node", { mode: "test_out", node: 2 });
+  typed.push("no idea", "no idea");
+  expect(await run("test_out", { questions: quiz })).toContain("Test-out NOT passed");
+  expect(load().nodes[1]!.shortTermAt).toBeUndefined();
+  // The rule itself: 4/5 is 80 % but with no right open answer it fails; with one it passes (normal = 80).
+  const a = (activity: string, score: number) => ({ activity, score }) as any;
+  expect(testOutPassed(load(), [a("mcq", 100), a("mcq", 100), a("mcq", 100), a("mcq", 100), a("apply", 0)]).passed).toBe(false);
+  expect(testOutPassed(load(), [a("mcq", 100), a("mcq", 100), a("mcq", 100), a("apply", 90), a("why", 0)]).passed).toBe(true);
+  // Skip from chat: moves on without mastery.
+  expect(await run("skip_node", { mode: "skip", node: 2 })).toContain("skipped node 2");
+  expect(load().nodes[1]).toMatchObject({ done: true });
+});
+
 test("verdicts: graded answers tell the app right / partly / wrong; tests stay silent", async () => {
   const { activityTools } = await import("./activities.ts");
   const { lessonStore } = await import("./lesson.ts");
@@ -726,7 +946,7 @@ test("a question left waiting (session switch, app closed) is found again, and i
   const msg = (message: any) => ({ type: "message", message });
   const ask = msg({ role: "assistant", content: [{ type: "text", text: "Try this." }, { type: "toolCall", id: "c1", name: "ask_question", arguments: { kind: "apply", question: "2+2?" } }] });
   const aborted = msg({ role: "toolResult", toolCallId: "c1", isError: true, content: [{ type: "text", text: "Operation aborted" }] });
-  expect(waitingQuestion([msg({ role: "user", content: "hi" }), ask, aborted])).toEqual({ name: "ask_question", args: { kind: "apply", question: "2+2?" } });
+  expect(waitingQuestion([msg({ role: "user", content: "hi" }), ask, aborted])).toEqual({ id: "c1", name: "ask_question", args: { kind: "apply", question: "2+2?" } });
   expect(waitingQuestion([ask, aborted, msg({ role: "assistant", content: [], stopReason: "aborted" })])?.name).toBe("ask_question"); // Pi's empty stopped reply
   expect(waitingQuestion([ask])?.name).toBe("ask_question"); // closed before any result was written
   expect(waitingQuestion([ask, msg({ role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "graded" }] })])).toBeNull(); // answered
@@ -831,9 +1051,34 @@ test("PDF: the print page carries the Markdown safely and keeps maths out of Mar
   const page = printPage("A <b> sheet", "# Sheet\n> [!IMPORTANT]\n> $a_1 * b_2$ and </script>");
   expect(page).toContain("<title>A &lt;b> sheet</title>");
   expect(page).not.toContain("</script>\"");               // the Markdown cannot close the page's script
-  expect(page).toContain("**Important:**");                  // callouts print as a bold label
+  expect(page).toContain('class="c-label"');                 // callouts print as a labelled, coloured box
+  expect(page).toContain("<mark>");                          // ==highlight== prints highlighted
   expect(page).toContain("katex.renderToString");
   if (process.platform === "win32") expect(findChromium()).toMatch(/msedge\.exe|chrome\.exe/i); // Edge ships with Windows
+});
+test("PDF: maths in every form the chat accepts is typeset; prices and code stay text", async () => {
+  const { printPage } = await import("./resources.ts");
+  const page = printPage("T", "Cost $500 and $200.\n$x^2$,\\(a_1\\), \\[\\int f\\], $$E=mc^2$$, $\\ce{H2O}$, `$a_b$`\n```\n$c_d$\n```");
+  const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
+  const doc = { innerHTML: "", style: {}, querySelectorAll: () => [] };
+  const typeset: [string, boolean][] = [];
+  new Function("document", "marked", "katex", "window", script)({ getElementById: () => doc }, { parse: (s: string) => s }, { renderToString: (s: string, o: { displayMode: boolean }) => (typeset.push([s, o.displayMode]), "[M]") }, {});
+  expect(typeset).toEqual([["x^2", false], ["a_1", false], ["\\int f", true], ["E=mc^2", true], ["\\ce{H2O}", false]]);
+  expect(doc.innerHTML).toContain("Cost $500 and $200.");
+  expect(doc.innerHTML).toContain("`$a_b$`");
+  expect(doc.innerHTML).toContain("```\n$c_d$\n```");
+});
+test("run: TypeScript always runs on Sage's own Bun, in the study folder, with exit code and errors", async () => {
+  const { runTool } = await import("./tools.ts");
+  const study = join(home, "run-study"); mkdirSync(study, { recursive: true });
+  const run = async (code: string, timeout?: number) => {
+    const [result] = (await runTool(study).execute("1", { language: "ts", code, timeout }, undefined, undefined, {} as any)).content;
+    if (result?.type !== "text") throw new Error("Expected a text result from the run tool");
+    return result.text;
+  };
+  expect(await run("console.log(6 * 7, process.cwd())")).toBe(`Exit code 0.\n42 ${study}`);
+  expect(await run("console.error('bad'); process.exit(3)")).toBe("Exit code 3.\nstderr:\nbad");
+  expect(await run("await Bun.sleep(5000)", 1)).toMatch(/^Stopped \(timed out\)/);
 });
 test("/map all: every lesson as its own box of nodes, ids kept apart, mastery colours shared", async () => {
   const { allMermaid } = await import("./lesson.ts");
@@ -945,4 +1190,364 @@ test("answers: pasted or drawn images are saved as files the grader can read", a
   expect(out).toContain("Scratch work:\n2x = 8");
   expect(out).not.toContain("base64");
   expect(answerImages(out)).toEqual([{ type: "image", data: png, mimeType: "image/png" }]); // the grader and tutor see it
+});
+
+test("each session has its own sources folder", async () => {
+  const { setSourcesSession, sourcesDir } = await import("./lesson.ts");
+  const study = join(home, "study");
+  setSourcesSession("abc-123");
+  const a = sourcesDir(study);
+  setSourcesSession("../evil");
+  expect(a).toBe(join(home, "sources", "abc-123"));
+  expect(sourcesDir(study)).toBe(join(home, "sources", "evil")); // no path walking out of sources/
+  setSourcesSession("");
+});
+
+test("tutor settings keep only valid per-role models and makers", async () => {
+  const { cleanSettings } = await import("./learner.ts");
+  const s = cleanSettings({ maker: "tutor", models: { helper: "anthropic/claude-haiku-5-5", grader: "not a model", other: "x/y" } });
+  expect(s.maker).toBe("tutor");
+  expect(s.models).toEqual({ helper: "anthropic/claude-haiku-5-5" });
+  expect(cleanSettings({ maker: "robot" }).maker).toBe("chat");
+});
+
+test("source guides: one helper call per text source, saved once, unreadable replies ignored", async () => {
+  const { ensureGuides, readGuides, parseGuide } = await import("./sources.ts");
+  const { sourcesDir } = await import("./lesson.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const study = join(home, "guide-study");
+  mkdirSync(sourcesDir(study), { recursive: true });
+  writeFileSync(join(sourcesDir(study), "notes.md"), "# Limits\nA limit is the value a function approaches.");
+  writeFileSync(join(sourcesDir(study), "photo.png"), "x");
+  expect(parseGuide("not json")).toBeUndefined();
+  let calls = 0, done = 0;
+  const ask = async () => { calls++; return '{"summary":"Covers limits.","topics":["Limits"],"questions":["What is a limit?"]}'; };
+  ensureGuides(study, ["notes.md", "photo.png"], ask, () => done++);
+  ensureGuides(study, ["notes.md"], ask, () => done++); // already building: no second call
+  await Bun.sleep(20);
+  expect(calls).toBe(1); expect(done).toBe(1);
+  expect(readGuides(study, ["notes.md", "photo.png"])).toEqual({ "notes.md": { summary: "Covers limits.", topics: ["Limits"], questions: ["What is a limit?"] } });
+  ensureGuides(study, ["notes.md"], ask, () => done++); // saved: never again
+  await Bun.sleep(5);
+  expect(calls).toBe(1);
+});
+
+test("a desktop assessment carries its original identity and public questions on replay", async () => {
+  const { activityTools } = await import("./activities.ts");
+  const { lessonStore } = await import("./lesson.ts");
+  const study = join(home, "assessment-identity");
+  let checks = 0, outcomes = 0;
+  function bindSession() {
+    const tools = new Map<string, any>(), commands = new Map<string, any>(), handlers = new Map<string, () => Promise<void>>();
+    activityTools(study, home, undefined, fakeGrader, async () => { checks++; return '{"problems":[]}'; })({
+      registerTool: (t: any) => tools.set(t.name, t), registerCommand: (name: string, command: any) => commands.set(name, command),
+      on: (name: string, handler: () => Promise<void>) => handlers.set(name, handler), sendMessage: () => { outcomes++; },
+      appendEntry: (customType: string, data: unknown) => branch.push({ type: "custom", customType, data }),
+    } as any);
+    return { tools, commands, handlers };
+  }
+  const lesson = lessonOf(["Limits"]);
+  lesson.nodes[0]!.method = "drill";
+  lessonStore(study).save(lesson);
+  const args = { title: "Round", questions: [
+    { type: "mcq", question: "Q1", options: ["2", "1"], correct: 0 },
+    { type: "open", kind: "apply", question: "Q2", expected: "secret rubric" },
+  ] };
+  const call = { type: "toolCall", id: "form-call", name: "question_set", arguments: args };
+  const branch: unknown[] = [{ type: "message", message: { role: "assistant", content: [call] } }];
+  const forms: string[] = [], waits = new Set<AbortSignal>();
+  let cancel: (() => void) | undefined;
+  const ctx = { hasUI: true, mode: "rpc", isIdle: () => true,
+    sessionManager: { getSessionId: () => "lesson-session", getBranch: () => branch },
+    ui: { setStatus: () => {}, setWidget: () => {}, input: (_title: string, payload: string, opts: { signal?: AbortSignal }) => {
+      forms.push(payload);
+      const signal = opts.signal;
+      if (!signal) return Promise.resolve(undefined);
+      waits.add(signal);
+      return new Promise<undefined>(resolve => {
+        const finish = () => { waits.delete(signal); resolve(undefined); };
+        cancel = finish;
+        signal.addEventListener("abort", finish, { once: true });
+      });
+    } },
+  };
+  const initial = new AbortController();
+  const original = bindSession().tools.get(call.name).execute(call.id, args, initial.signal, undefined, ctx);
+  await Bun.sleep(0);
+  initial.abort();
+  await expect(original).rejects.toThrow("Operation aborted");
+  // Each visit (including after restart) binds a fresh runtime to the persisted branch.
+  for (let visit = 1; visit <= 3; visit++) {
+    const bound = bindSession();
+    const resume = bound.commands.get("sage-resume").handler;
+    const pending = resume("", ctx);
+    await resume("", ctx); // a duplicate desktop refresh must not create another request
+    expect(forms).toHaveLength(visit + 1);
+    expect(waits.size).toBe(1);
+    await bound.handlers.get("session_shutdown")!();
+    await pending;
+    expect(waits.size).toBe(0);
+  }
+  expect(checks).toBe(1);
+  expect(outcomes).toBe(0);
+  expect(JSON.parse(forms[0]!)).toMatchObject({ assessment: { sessionId: "lesson-session", attemptId: "form-call", revision: expect.any(String) } });
+  expect(forms.slice(1)).toEqual([forms[0]!, forms[0]!, forms[0]!]);
+  expect(JSON.parse(forms[0]!).questions).toEqual([
+    { type: "mcq", question: "Q1", options: ["2", "1"] }, { type: "open", question: "Q2" },
+  ]);
+  const cancelled = bindSession().commands.get("sage-resume").handler("", ctx);
+  cancel!();
+  await cancelled;
+  const { waitingQuestion } = await import("./activities.ts");
+  expect(waitingQuestion(branch)).toBeNull();
+  await bindSession().commands.get("sage-resume").handler("", ctx);
+  expect(forms).toHaveLength(5);
+  expect(lessonStore(study).load()?.attempts).toEqual([]);
+});
+
+test("a question that waits never undoes settings changed meanwhile; the form never carries the answer key", async () => {
+  const { activityTools } = await import("./activities.ts");
+  const { lessonStore } = await import("./lesson.ts");
+  const study = join(home, "stale-study");
+  const tools = new Map<string, any>();
+  activityTools(study, home, undefined, fakeGrader, async () => '{"problems":[]}')({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, appendEntry: () => {}, sendUserMessage: () => {} } as any);
+  const lesson = lessonOf(["Limits"]); lesson.nodes[0]!.method = "drill";
+  lessonStore(study).save(lesson);
+  let shown = "";
+  const ctx = { hasUI: true, mode: "rpc", sessionManager: { getSessionId: () => "stale-session", getBranch: () => [] }, ui: { setStatus: () => {}, notify: () => {}, setWidget: () => {}, input: async (_t: string, prefill: string) => {
+    shown = prefill;
+    const l = lessonStore(study).load()!; l.difficulty = "harder"; l.goal = 95; lessonStore(study).save(l); // the learner changes settings while the form is open
+    return JSON.stringify({ answers: ["2", "has 3x^2"] });
+  } } };
+  await tools.get("question_set").execute("1", { title: "Round", questions: [
+    { type: "mcq", question: "Q1", options: ["2", "1"], correct: 0 }, { type: "open", kind: "apply", question: "Q2", expected: "3x^2" }] }, undefined, undefined, ctx);
+  expect(shown).not.toContain("3x^2"); expect(shown).not.toContain("correct");
+  const saved = lessonStore(study).load()!;
+  expect(saved).toMatchObject({ difficulty: "harder", goal: 95 });
+  expect(saved.attempts).toHaveLength(2);
+});
+
+test("assessment acceptance is durable before confirmation and belongs to the originating session", async () => {
+  const { activityTools } = await import("./activities.ts");
+  const { lessonStore, setSourcesSession } = await import("./lesson.ts");
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const study = mkdtempSync(join(home, "assessment-receipt-"));
+  const a = SessionManager.create(study, study), b = SessionManager.create(study, study);
+  a.appendMessage({ role: "user", content: "Practice", timestamp: Date.now() });
+  const file = a.getSessionFile()!;
+  const tools = new Map<string, any>(), commands = new Map<string, any>();
+  let release!: () => void, gradingCalls = 0, recordCalls = 0;
+  const interrupted = new AbortController();
+  const grade = new Promise<void>(resolve => { release = resolve; });
+  activityTools(study, home, undefined, async (_ctx, _q, _expected, answer) => {
+    gradingCalls++;
+    if (answer === "Interrupt") interrupted.abort();
+    await grade;
+    return "SCORE: 95\nWHY: correct";
+  }, async () => '{"problems":[]}')({
+    registerTool: (t: any) => tools.set(t.name, t), registerCommand: (n: string, c: any) => commands.set(n, c),
+    appendEntry: (kind: string, data: unknown) => {
+      if (++recordCalls === 1) throw new Error("Could not write submission");
+      return a.appendCustomEntry(kind, data);
+    },
+  } as any);
+  const args = { title: "Round", questions: [{ type: "open", kind: "apply", question: "Why?", expected: "Because" }] };
+  const shown: any[] = [], forms: any[] = [], gradeStates: any[] = [];
+  const ctx = { hasUI: true, mode: "rpc", sessionManager: a, ui: {
+    setStatus: () => {}, setWidget: (key: string, lines: string[]) => {
+      if (key === "sage-assessment") shown.push(JSON.parse(lines[0]!));
+      if (key === "sage-assessment-grade") gradeStates.push(JSON.parse(lines[0]!));
+    },
+    input: async (_title: string, data: string) => {
+      forms.push(JSON.parse(data));
+      expect(gradingCalls).toBe(forms.length > 2 ? 1 : 0);
+      return JSON.stringify({ answers: ["Because"] });
+    },
+  } };
+  try {
+    setSourcesSession(a.getSessionId());
+    const lesson = lessonOf(["Limits"]); lesson.nodes[0]!.method = "drill";
+    lessonStore(study).save(lesson);
+    const execute = tools.get("question_set").execute;
+    const pending = execute("accepted-attempt", args, undefined, undefined, ctx);
+    await Bun.sleep(0);
+    expect(gradingCalls).toBe(1);
+    const [confirmation] = shown;
+    expect(forms).toHaveLength(2);
+    expect(forms[1]).toEqual({ ...forms[0], retry: true });
+    expect(confirmation.status).toBe("recorded");
+    const reopened = SessionManager.open(file);
+    expect(reopened.getBranch()).toContainEqual(expect.objectContaining({ type: "custom", customType: "sage-assessment-recorded", data: expect.objectContaining({ answers: ["Because"] }) }));
+    shown.length = 0;
+    const status = commands.get("sage-assessment-status").handler;
+    await status(JSON.stringify(confirmation), { ...ctx, sessionManager: b });
+    expect(shown).toEqual([]);
+    await status(JSON.stringify(confirmation), { ...ctx, sessionManager: reopened });
+    expect(shown).toEqual([confirmation]);
+    await expect(execute("accepted-attempt", args, undefined, undefined, ctx)).rejects.toThrow("already submitted");
+    expect(gradingCalls).toBe(1);
+    setSourcesSession(b.getSessionId());
+    lessonStore(study).save(lessonOf(["Other session"]));
+    release();
+    await pending;
+    expect(lessonStore(study).load()?.nodes[0]?.title).toBe("Other session");
+    expect(lessonStore(study).load()?.attempts).toHaveLength(0);
+    setSourcesSession(a.getSessionId());
+    expect(lessonStore(study).load()).toMatchObject({ assessmentResults: { "accepted-attempt": "graded" } });
+    expect(lessonStore(study).load()?.attempts).toHaveLength(1);
+    await expect(execute("interrupted-attempt", { ...args, questions: [
+      { type: "mcq", question: "Which?", options: ["A", "B"], correct: 0 }, ...args.questions,
+    ] }, interrupted.signal, undefined, {
+      ...ctx, ui: { ...ctx.ui, input: async () => JSON.stringify({ answers: ["A", "Interrupt"] }) },
+    })).rejects.toThrow("Operation aborted");
+    expect(lessonStore(study).load()?.attempts).toHaveLength(1);
+    expect(gradeStates.at(-1)).toMatchObject({ attemptId: "interrupted-attempt", status: "unavailable" });
+    gradeStates.length = 0;
+    await commands.get("sage-resume").handler("", { ...ctx, isIdle: () => true, sessionManager: SessionManager.open(file) });
+    expect(gradeStates).toEqual([expect.objectContaining({ attemptId: "interrupted-attempt", status: "unavailable" })]);
+    expect(gradingCalls).toBe(2);
+  } finally { release(); setSourcesSession(""); }
+});
+
+test("two sessions on the same topic keep separate lessons", async () => {
+  const { lessonStore, setSourcesSession } = await import("./lesson.ts");
+  const study = join(home, "two-sessions"), store = lessonStore(study);
+  const a = lessonOf(["Ser y estar"]); a.method = "ptasd";
+  const b = lessonOf(["Ser y estar"]); b.mode = "cram";
+  setSourcesSession("0000-aaaaaaaaaaaa"); store.save(a);
+  setSourcesSession("0000-bbbbbbbbbbbb"); store.save(b);
+  expect(store.load()).toMatchObject({ mode: "cram" });
+  setSourcesSession("0000-aaaaaaaaaaaa");
+  expect(store.load()).toMatchObject({ method: "ptasd" }); expect(store.load()!.mode).toBeUndefined();
+  setSourcesSession("");
+});
+
+test("an upgrade keeps the shared Alpha 3 lesson for older sessions only, and the first save makes it the session's own", async () => {
+  const { lessonStore, setSourcesSession } = await import("./lesson.ts");
+  const study = join(home, "legacy-pointer"), dir = join(study, "lessons");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "moon-phases.json"), JSON.stringify(lessonOf(["Phases"]))); // the Alpha 3 layout
+  writeFileSync(join(dir, "current.txt"), "moon-phases");
+  const v7 = (ms: number) => { const h = ms.toString(16).padStart(12, "0"); return `${h.slice(0, 8)}-${h.slice(8)}-7000-8000-000000000001`; };
+  const store = lessonStore(study);
+  setSourcesSession(v7(Date.now() - 86_400_000)); // started yesterday, before the upgrade
+  expect(store.load()?.topic).toBe(lessonOf(["Phases"]).topic);
+  setSourcesSession(v7(Date.now() + 60_000)); // started after the last shared write
+  expect(store.load()).toBeUndefined();
+  setSourcesSession("0000-aaaaaaaaaaaa"); // not a UUIDv7: no guess
+  expect(store.load()).toBeUndefined();
+  const old = v7(Date.now() - 86_400_000);
+  setSourcesSession(old);
+  const l = store.load()!; l.current = 0; store.save(l);
+  expect(readFileSync(join(dir, "sessions", `${old}.txt`), "utf8")).toEndWith(old.slice(-12));
+  setSourcesSession("");
+});
+
+test("switching method mid-lesson keeps the lesson: /drill with no topic, and the set_method tool", async () => {
+  const { lessonFeatures, lessonStore, methodOf } = await import("./lesson.ts");
+  const study = join(home, "switch-study");
+  const tools = new Map<string, any>(), cmds = new Map<string, any>(), sent: string[] = [];
+  const api = { registerTool: (t: any) => tools.set(t.name, t), registerCommand: (n: string, c: any) => cmds.set(n, c), on: () => () => {}, sendUserMessage: (m: string) => sent.push(m) } as any;
+  lessonFeatures(study)(api);
+  const l = lessonOf(["Ser", "Estar", "Tenses"]); l.current = 1; l.attempts.push({ node: 0, kind: "apply", score: 90, at: new Date().toISOString() } as any);
+  lessonStore(study).save(l);
+  const ctx = { hasUI: true, isIdle: () => true, ui: { notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => { throw new Error("no intake"); } } };
+  await cmds.get("drill").handler("", ctx);
+  let saved = lessonStore(study).load()!;
+  expect([methodOf(saved, 0), methodOf(saved, 1), methodOf(saved, 2)]).toEqual(["teach", "drill", "teach"]);
+  expect(saved.attempts).toHaveLength(1);
+  expect(sent.at(-1)).toContain("drill round 1");
+  const r = await tools.get("set_method").execute("1", { method: "ptasd", scope: "rest" }, undefined, undefined, ctx);
+  expect(r.content[0].text).toContain("nodes 2-3 → PTASD");
+  saved = lessonStore(study).load()!;
+  expect([methodOf(saved, 1), methodOf(saved, 2)]).toEqual(["ptasd", "ptasd"]);
+});
+
+test("a reply the model service cut off is picked up again, lesson or not, and capped", async () => {
+  const { lessonFeatures, CUT_NOTE } = await import("./lesson.ts");
+  const on = new Map<string, (e: any) => any>();
+  lessonFeatures(join(home, "cut-study"))({ on: (n: string, fn: any) => on.set(n, fn), registerCommand: () => {}, registerTool: () => {} } as any);
+  const drop = () => on.get("agent_before_settle")!({ entries: [], outcome: "aborted", context: { canContinue: false, llmMessages: [] } });
+  for (let i = 0; i < 3; i++) expect(drop()).toMatchObject({ continue: true, entries: [{ content: CUT_NOTE, display: false }] });
+  expect(drop()).toBeUndefined();
+  on.get("input")!({});
+  expect(drop()?.continue).toBe(true);
+});
+
+test("question widgets: select-all and fill-in-the-blanks are scored, the key never reaches the app", async () => {
+  const { hostScore, fillBlanks, clientItem, checkItems, keyText } = await import("./forms.ts");
+  const multi = { type: "multi" as const, question: "Which take estar?", options: ["location of a thing", "origin", "feelings", "time"], correct: [0, 2] };
+  expect(hostScore(multi, "location of a thing\nfeelings")).toBe(100);
+  expect(hostScore(multi, "location of a thing")).toBe(50);
+  expect(hostScore(multi, "location of a thing\norigin")).toBe(0);
+  expect(keyText(multi)).toBe("location of a thing; feelings");
+  const blanks = { type: "blanks" as const, question: "Fill in", text: "Ahora [[ser|estar]] lista; antes [[ ]] tímida.", expected: "está; era" };
+  expect(fillBlanks(blanks.text, ["está", "era"])).toBe("Ahora «está» lista; antes «era» tímida.");
+  expect(JSON.stringify([clientItem(multi), clientItem(blanks)])).not.toMatch(/correct|expected/);
+  expect(checkItems([{ ...blanks, text: "no gaps" }])).toContain("no [[ ]] gap");
+  expect(checkItems([{ ...multi, correct: [9] }])).toContain("out of range");
+});
+
+test("the confidence slider's percentage is read with its word", async () => {
+  const { startAttempt } = await import("./activities.ts");
+  const l = lessonOf(["A"]);
+  expect(startAttempt(l, "apply", "q", "x\n\n[confidence: 85%]")).toMatchObject({ answer: "x", confidence: "85% sure (certain)" });
+  expect(startAttempt(l, "apply", "q", "y\n\n[confidence: 30%]").confidence).toBe("30% sure (unsure)");
+});
+
+test("a resource chat works for its lesson session: same lesson, sources and resources; no lesson nudges", async () => {
+  const { lessonFeatures, lessonStore, setSourcesSession, sourcesDir, studioOf } = await import("./lesson.ts");
+  const { studioFeatures, studioPrompt } = await import("./studio.ts");
+  const study = join(home, "studio-study");
+  setSourcesSession("0000-lessonaaaaaa");
+  lessonStore(study).save(lessonOf(["Ser y estar", "Tenses"]));
+  const lessonSources = sourcesDir(study);
+  setSourcesSession("0000-studiobbbbbb");
+  const cmds = new Map<string, any>(), on = new Map<string, any>(), sent: string[] = [];
+  const api = { registerCommand: (n: string, c: any) => cmds.set(n, c), registerTool: () => {}, on: (n: string, f: any) => on.set(n, f), sendUserMessage: (m: string) => sent.push(m), setSessionName: () => {} } as any;
+  studioFeatures(study)(api); lessonFeatures(study)(api);
+  await cmds.get("sage-studio").handler(JSON.stringify({ origin: "0000-lessonaaaaaa", type: "cheatsheet", label: "Cheat sheet", focus: "", opts: { pdf: true } }), { ui: { setWidget: () => {} }, mode: "tui" });
+  expect(lessonStore(study).load()?.nodes[0]?.title).toBe("Ser y estar");
+  expect(sourcesDir(study)).toBe(lessonSources);
+  expect(sent[0]).toContain("Ask me what you need first");
+  const prompt = studioPrompt(study, studioOf(study)!);
+  expect(prompt).toContain("Cheat sheet"); expect(prompt).toContain("1. Ser y estar"); expect(prompt).toContain("as a PDF");
+  expect(on.get("agent_before_settle")({ entries: [], outcome: "completed", context: { llmMessages: [] } })).toBeUndefined();
+  setSourcesSession("");
+});
+
+test("/drill <request> mid-lesson never replaces the lesson: drill inside it, or a new session on the same sources", async () => {
+  const { lessonFeatures, lessonStore, methodOf, setSourcesSession, sourcesDir } = await import("./lesson.ts");
+  const study = join(home, "midlesson-study");
+  setSourcesSession("0000-cramaaaaaaaa");
+  const cram = lessonOf(["Ser y estar", "Tenses"]); cram.mode = "cram"; cram.topic = "Spanish exam";
+  lessonStore(study).save(cram);
+  const cramSources = sourcesDir(study);
+  const cmds = new Map<string, any>(), sent: string[] = [], widgets: any[] = [];
+  lessonFeatures(study)({ registerTool: () => {}, registerCommand: (n: string, c: any) => cmds.set(n, c), on: () => () => {}, sendUserMessage: (m: string) => sent.push(m) } as any);
+  const ctx = (choice: string) => ({ hasUI: true, isIdle: () => true, ui: { notify: () => {}, setStatus: () => {}, setWidget: (k: string, v: string[]) => widgets.push([k, v]), select: async (_t: string, o: string[]) => o.find(x => x.startsWith(choice)) } });
+  await cmds.get("drill").handler("give me hard ser vs estar questions in all tenses", ctx("Drill inside"));
+  let saved = lessonStore(study).load()!;
+  expect(saved.topic).toBe("Spanish exam"); expect(saved.mode).toBe("cram"); expect(methodOf(saved, 0)).toBe("drill");
+  expect(sent.at(-1)).toContain("give me hard ser vs estar questions");
+  await cmds.get("drill").handler("ser vs estar", ctx("A new Drill"));
+  expect(lessonStore(study).load()!.topic).toBe("Spanish exam");
+  const [key, [json]] = widgets.find(w => w[0] === "sage-new-session");
+  expect(key).toBe("sage-new-session"); expect(JSON.parse(json)).toEqual({ sourcesFrom: "0000-cramaaaaaaaa", command: "/drill ser vs estar" });
+  // the new session links to the same sources
+  setSourcesSession("0000-drillbbbbbbb");
+  await cmds.get("sage-link-sources").handler(JSON.stringify({ from: "0000-cramaaaaaaaa" }), ctx(""));
+  expect(sourcesDir(study)).toBe(cramSources);
+  expect(lessonStore(study).load()).toBeUndefined(); // its own lesson, none yet
+  setSourcesSession("");
+});
+
+test("an answer that is really the learner talking to Sage is never graded as 0", async () => {
+  const { talkingToSage } = await import("./activities.ts");
+  expect(talkingToSage("skip. i understand it. too much time o this")).toBe("skip");
+  expect(talkingToSage("i know this skip it i dont have time,")).toBe("skip");
+  expect(talkingToSage("can you see my scratch work?")).toBe("message");
+  expect(talkingToSage("está")).toBeUndefined();
+  expect(talkingToSage("is it está?")).toBeUndefined();          // an unsure answer is still an answer
+  expect(talkingToSage("The buyer owns it because FOB shipping point")).toBeUndefined();
 });

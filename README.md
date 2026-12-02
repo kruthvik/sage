@@ -1,10 +1,32 @@
 # Sage
 
-Sage is a local-first AI tutor. It builds lesson plans, guides practice, and schedules reviews.
+**A tutor that teaches, not a chat box that waits.**
 
-**[Download Sage for Windows x64](https://github.com/kruthvik/sage/releases)** · Alpha
+Give Sage a goal and your notes. Sage makes a lesson plan, teaches each topic, and checks that you understand it. A separate grader marks your answers. Only work that you do without help counts toward mastery. Reviews come back later, so you keep what you learned.
+
+**[Download Sage for Windows x64](https://github.com/kruthvik/sage/releases)** · Alpha · Local-first
 
 ![Sage welcome screen with study modes, an empty session list, and a lesson pane](docs/screenshots/welcome.webp)
+
+## What Sage does
+
+- **Teaches first.** Each topic starts with a real lesson: the idea in plain words, the rules, and worked examples. If you do not understand, Sage explains it another way.
+- **Uses your material.** Attach notes, slides, PDFs, or past papers. Sage uses their terms, methods, and exam format. Read them in the side pane next to the lesson.
+- **Crams for an exam.** Have only a few hours? **Cram for an exam** focuses on the tasks and difficulty of the real exam.
+- **Lets you try it.** Move a slice through a 3D shape or put steps in order, in the chat. Expand a demo to see it larger. Ask Sage to change an activity if it does not fit.
+- **Tests you fairly.** Sage writes the rubric before you answer. You answer a question set one question at a time, check your answers on a review screen, and submit once. Your draft stays if you close the app.
+- **Tells you the truth.** Sage reports what you did without help. It does not predict exam scores.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/study-widget.webp" alt="An inline 3D demo: a slice through a sphere with sliders for slice height, rotation, and tilt, and a text readout of the slice radius and area"></td>
+<td width="50%"><img src="docs/screenshots/question-review.webp" alt="A question set review screen: two answered questions with confidence, one not answered, Edit buttons, and Submit all"></td>
+</tr>
+<tr>
+<td>Demos run in the chat. Use the mouse or the keyboard.</td>
+<td>Review every answer before you submit.</td>
+</tr>
+</table>
 
 ## Run Sage
 
@@ -15,7 +37,9 @@ Sage is a local-first AI tutor. It builds lesson plans, guides practice, and sch
 
 ![Sage lesson pane with a sample Moon lesson, four topics, and mastery criteria](docs/screenshots/lesson-plan.webp)
 
-The screenshots show the app’s browser preview with an isolated profile and a sample lesson.
+The screenshots show sample lessons in an isolated profile.
+
+## Before you install
 
 - This alpha targets Windows x64. The installer is unsigned and can show a Windows SmartScreen warning. Keep a backup of your study material.
 - Sage stores study files and chat history in `~/.sage` by default. Back up that folder before testing upgrades.

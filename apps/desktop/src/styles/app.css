@@ -2,7 +2,8 @@
    Design: Swiss/Bauhaus print. Flush-left type on a quiet grid, hairline rules, ink for structure, one primary colour
    per meaning, small radii, flat surfaces. Floating things (menus, the question dock, toasts) get a hard "print" offset. */
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+/* An app window, not a page: the panes scroll themselves, so anything taller than the window never scrolls the whole app. */
+html, body { height: 100%; overflow: hidden; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: var(--text-size, 15px)/1.55 var(--font); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 /* Newsprint grain: a faint fixed speckle over the whole window. It never takes clicks. */
 body::after { content: ""; position: fixed; inset: 0; z-index: 1000; pointer-events: none; background-image: var(--grain, none); opacity: .4; }
@@ -30,7 +31,7 @@ button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Panels that take focus for keyboard use (tabindex="-1") are not controls: no ring around the whole panel. */
 [tabindex="-1"]:focus-visible { outline: none; }
-input[type=text], input[type=number], input[type=url], input[type=password], input:not([type]), textarea, select {
+input[type=text], input[type=number], input[type=url], input[type=password], input[type=search], input:not([type]), textarea, select {
   font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r, .375rem); padding: .5rem .7rem; width: 100%;
   transition: border-color .12s;
 }
@@ -105,7 +106,7 @@ kbd { font: 600 .72rem var(--mono); border: 1px solid var(--line); border-bottom
 /* No sideways scrolling for text: code and tool output wrap, table cells wrap, long words break. */
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prose :where(td, th) { overflow-wrap: anywhere; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 [hidden] { display: none !important; }
 :root[data-reduced-motion] *, :root[data-reduced-motion] *::before { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -113,7 +114,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* GitHub-style callouts from the tutor (md.ts): one load-bearing idea per message. */
 blockquote.callout { border: none; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--r, .375rem) var(--r, .375rem) 0; padding: .6rem .9rem; margin: .9rem 0; color: var(--ink); }
 blockquote.callout.warning, blockquote.callout.caution { border-left-color: var(--sun); background: var(--prec-soft); }
-blockquote.callout > p:first-child { margin-top: 0; } blockquote.callout > p:last-child { margin-bottom: 0; }
+blockquote.callout.example, blockquote.callout.summary { border-left-color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+blockquote.callout.definition, blockquote.callout.rule { border-left-color: var(--primary, var(--accent)); }
+blockquote.callout.mistake { border-left-color: var(--block); background: var(--block-soft); }
+.callout-label { display: block; font: 600 .68rem/1.4 var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: .2rem; }
+.prose mark { background: color-mix(in srgb, var(--sun) 45%, transparent); color: inherit; padding: 0 .15em; border-radius: .15em; }
+blockquote.callout > p:first-of-type { margin-top: 0; } blockquote.callout > p:last-child { margin-bottom: 0; }
 
 
 /* Scrollbars: thin and themed; they only darken while you point at them. */

@@ -7,6 +7,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Manager, RunEvent};
+mod source_reader;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
@@ -30,24 +31,55 @@ struct Shared(Arc<Mutex<Inner>>);
 const LOG_LINES: usize = 40;
 
 /// ~/.sage/runtime: the installed app's writable copy of the tutor and its packages, so `sage update` can update Pi.
+fn sage_home() -> PathBuf {
+    std::env::var_os("SAGE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(
+                std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .unwrap_or_default(),
+            )
+            .join(".sage")
+        })
+}
+
 fn runtime_dir() -> PathBuf {
-    let home = std::env::var_os("SAGE_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default()).join(".sage")
-    });
-    home.join("runtime")
+    sage_home().join("runtime")
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let dst = to.join(e.file_name());
-        if e.file_type()?.is_dir() { copy_dir(&e.path(), &dst)? } else { std::fs::copy(e.path(), dst)?; }
+#[tauri::command]
+async fn read_study_pdf(path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    let home = sage_home().canonicalize().map_err(|e| e.to_string())?;
+    let file = path.canonicalize().map_err(|e| e.to_string())?;
+    let allowed = [home.join("sources"), home.join("study").join("resources")];
+    if !file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        || !allowed
+            .iter()
+            .filter_map(|root| root.canonicalize().ok())
+            .any(|root| root.starts_with(&home) && file.starts_with(root))
+    {
+        return Err("Select an attached or generated PDF".into());
     }
-    Ok(())
+    const MAX: u64 = 100 * 1024 * 1024;
+    let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    if !input.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("The PDF is not a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    input
+        .take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX {
+        return Err("This PDF is too large to preview".into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Copy the installer's tutor/ (scripts/sidecar.ts) to the runtime when the app was rebuilt (stamp.txt differs).
+/// Unpack the installer's tutor.tgz (scripts/sidecar.ts) into the runtime when the app was rebuilt (stamp.txt differs).
 /// Same packages as the last copy: keep the runtime's, which may hold a newer Pi from `sage update`.
 fn sync_runtime(res: &Path, rt: &Path) -> std::io::Result<()> {
     let read = |p: PathBuf| std::fs::read(p).ok();
@@ -55,25 +87,56 @@ fn sync_runtime(res: &Path, rt: &Path) -> std::io::Result<()> {
     if read(res.join("stamp.txt")) == read(rt.join("stamp.txt")) && modules.exists() {
         return Ok(());
     }
-    let keep = modules.exists() && read(res.join("package.json")) == read(rt.join("shipped-package.json"));
+    // Unpack beside the runtime (same drive), then move entries in: a rename, not a second copy.
+    let incoming = rt.with_file_name("runtime-incoming");
+    let _ = std::fs::remove_dir_all(&incoming);
+    std::fs::create_dir_all(&incoming)?;
+    // Windows' own tar (bsdtar, in Windows 10 and later): no unpacking code or crate in the app.
+    let tar = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
+            .join("System32")
+            .join("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    };
+    let out = no_window(
+        Command::new(tar)
+            .arg("-xzf")
+            .arg(res.join("tutor.tgz"))
+            .arg("-C")
+            .arg(&incoming),
+    )
+    .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "could not unpack tutor.tgz: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let shipped = std::fs::read(incoming.join("package.json"))?; // read now: the loop below moves the file
+    let keep = modules.exists() && Some(&shipped) == read(rt.join("shipped-package.json")).as_ref();
     std::fs::create_dir_all(rt)?;
-    for e in std::fs::read_dir(res)? {
+    for e in std::fs::read_dir(&incoming)? {
         let e = e?;
         let name = e.file_name();
-        let pkgs = matches!(name.to_str(), Some("node_modules" | "package.json" | "bun.lock"));
+        let pkgs = matches!(
+            name.to_str(),
+            Some("node_modules" | "package.json" | "bun.lock")
+        );
         if (pkgs && keep) || name == "stamp.txt" {
             continue;
         }
         let dst = rt.join(&name);
-        if e.file_type()?.is_dir() {
-            let _ = std::fs::remove_dir_all(&dst);
-            copy_dir(&e.path(), &dst)?;
-        } else {
-            std::fs::copy(e.path(), dst)?;
+        if dst.is_dir() {
+            std::fs::remove_dir_all(&dst)?;
+        } else if dst.exists() {
+            std::fs::remove_file(&dst)?;
         }
+        std::fs::rename(e.path(), dst)?;
     }
-    std::fs::copy(res.join("package.json"), rt.join("shipped-package.json"))?;
-    std::fs::copy(res.join("stamp.txt"), rt.join("stamp.txt"))?; // last: an interrupted copy is redone on the next start
+    std::fs::write(rt.join("shipped-package.json"), shipped)?;
+    std::fs::copy(incoming.join("stamp.txt"), rt.join("stamp.txt"))?; // last: an interrupted unpack is redone on the next start
+    let _ = std::fs::remove_dir_all(&incoming);
     Ok(())
 }
 
@@ -84,17 +147,31 @@ fn sage(args: &[&str]) -> Command {
         Command::new(cmd)
     } else {
         let (bun, dir, app_dir) = if cfg!(debug_assertions) {
-            (PathBuf::from("bun"), Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sage"), None)
+            (
+                PathBuf::from("bun"),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sage"),
+                None,
+            )
         } else {
-            let exe_dir = std::env::current_exe().expect("current exe").parent().expect("exe dir").to_path_buf();
-            (exe_dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }), runtime_dir(), Some(exe_dir))
+            let exe_dir = std::env::current_exe()
+                .expect("current exe")
+                .parent()
+                .expect("exe dir")
+                .to_path_buf();
+            (
+                exe_dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+                runtime_dir(),
+                Some(exe_dir),
+            )
         };
         let (src, min) = (dir.join("sage.ts"), dir.join("sage.min.js"));
         // Rebuild the tutor and Codemode worker at startup so Pi updates are picked up. Pi stays external
         // to the bundle so extensions load against the installed SDK.
         let bundled = args == ["--rpc"]
             && no_window(Command::new(&bun).arg(dir.join("bundle.ts")))
-                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success());
         let mut c = Command::new(&bun);
@@ -131,15 +208,24 @@ struct CmdResult {
 /// `sage update` (Pi + its packages, rolls back on a failed start) or `sage pi <args>` (Pi's own package CLI).
 #[tauri::command]
 async fn sage_cli(args: Vec<String>) -> Result<CmdResult, String> {
-    let ok = matches!(args.first().map(String::as_str), Some("update") | Some("pi"));
+    let ok = matches!(
+        args.first().map(String::as_str),
+        Some("update") | Some("pi")
+    );
     if !ok {
         return Err("only `update` and `pi` are allowed".into());
     }
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = sage(&refs).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let out = sage(&refs)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
     let mut output = String::from_utf8_lossy(&out.stdout).into_owned();
     output.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok(CmdResult { ok: out.status.success(), output })
+    Ok(CmdResult {
+        ok: out.status.success(),
+        output,
+    })
 }
 
 /// Pi's own terminal UI on Sage's settings (`sage pi`): login, /settings, /model and every built-in Pi command.
@@ -150,10 +236,14 @@ fn open_pi_terminal() -> Result<(), String> {
         return Err("Open a terminal and run: sage pi".into());
     }
     let mut c = Command::new("cmd");
-    c.args(["/c", "start", "Sage - Pi"]).arg(inner.get_program()).args(inner.get_args());
+    c.args(["/c", "start", "Sage - Pi"])
+        .arg(inner.get_program())
+        .args(inner.get_args());
     // Keep the tutor's environment (the app's Bun on PATH, SAGE_APP in the installed app).
     for (k, v) in inner.get_envs() {
-        if let Some(v) = v { c.env(k, v); }
+        if let Some(v) = v {
+            c.env(k, v);
+        }
     }
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -183,20 +273,41 @@ fn start(app: tauri::AppHandle, shared: Shared) {
     let _ = app.emit("sidecar", Sidecar::Starting);
 
     if !cfg!(debug_assertions) && std::env::var("SAGE_SIDECAR").is_err() {
-        let synced = app.path().resource_dir().map_err(|e| e.to_string())
-            .and_then(|res| sync_runtime(&res.join("tutor"), &runtime_dir()).map_err(|e| e.to_string()));
+        let synced = app
+            .path()
+            .resource_dir()
+            .map_err(|e| e.to_string())
+            .and_then(|res| sync_runtime(&res, &runtime_dir()).map_err(|e| e.to_string()));
         if let Err(e) = synced {
-            set(&app, &shared, gen, Sidecar::Exited { code: None, log: format!("could not set up ~/.sage/runtime: {e}") });
+            set(
+                &app,
+                &shared,
+                gen,
+                Sidecar::Exited {
+                    code: None,
+                    log: format!("could not set up ~/.sage/runtime: {e}"),
+                },
+            );
             return;
         }
     }
 
     let mut cmd = sage(&["--rpc"]);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            set(&app, &shared, gen, Sidecar::Exited { code: None, log: format!("could not start Sage: {e}") });
+            set(
+                &app,
+                &shared,
+                gen,
+                Sidecar::Exited {
+                    code: None,
+                    log: format!("could not start Sage: {e}"),
+                },
+            );
             return;
         }
     };
@@ -254,13 +365,23 @@ fn start(app: tauri::AppHandle, shared: Shared) {
         if g.generation != gen {
             return;
         }
-        let Some(child) = g.child.as_mut() else { return };
+        let Some(child) = g.child.as_mut() else {
+            return;
+        };
         if let Ok(Some(status)) = child.try_wait() {
             g.child = None;
             g.stdin = None;
             let log = g.log.join("\n");
             drop(g);
-            set(&a, &s, gen, Sidecar::Exited { code: status.code(), log });
+            set(
+                &a,
+                &s,
+                gen,
+                Sidecar::Exited {
+                    code: status.code(),
+                    log,
+                },
+            );
             return;
         }
     });
@@ -279,12 +400,22 @@ fn push_log(s: &Shared, line: String) {
 fn pi_send(line: String, shared: tauri::State<Shared>) -> Result<(), String> {
     let mut g = shared.0.lock().unwrap();
     let stdin = g.stdin.as_mut().ok_or("Sage is not running")?;
-    stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+    stdin
+        .write_all(line.as_bytes())
+        .and_then(|_| stdin.write_all(b"\n"))
+        .and_then(|_| stdin.flush())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn sidecar_status(shared: tauri::State<Shared>) -> Sidecar {
-    shared.0.lock().unwrap().status.clone().unwrap_or(Sidecar::Starting)
+    shared
+        .0
+        .lock()
+        .unwrap()
+        .status
+        .clone()
+        .unwrap_or(Sidecar::Starting)
 }
 
 #[tauri::command]
@@ -314,16 +445,27 @@ async fn delete_session(path: String) -> Result<(), String> {
 /// Async: a sync command runs on the main thread, and reading every session file froze the window after each reply.
 #[tauri::command]
 async fn list_sessions(dir: String) -> Vec<SessionInfo> {
-    let Ok(rd) = std::fs::read_dir(&dir) else { return vec![] };
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return vec![];
+    };
     let mut out: Vec<SessionInfo> = rd
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
         .filter_map(|e| {
-            let modified = e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+            let modified = e
+                .metadata()
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
             let file = std::fs::File::open(e.path()).ok()?;
             let mut title = String::new();
             for line in BufReader::new(file).lines().map_while(Result::ok).take(400) {
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
                 if v["type"] == "session_info" {
                     if let Some(n) = v["name"].as_str() {
                         title = n.to_string();
@@ -333,7 +475,9 @@ async fn list_sessions(dir: String) -> Vec<SessionInfo> {
                 if title.is_empty() && v["type"] == "message" && v["message"]["role"] == "user" {
                     let c = &v["message"]["content"];
                     let t = c.as_str().map(str::to_string).or_else(|| {
-                        c.as_array()?.iter().find_map(|b| b["text"].as_str().map(str::to_string))
+                        c.as_array()?
+                            .iter()
+                            .find_map(|b| b["text"].as_str().map(str::to_string))
                     });
                     if let Some(t) = t {
                         title = t.chars().take(80).collect();
@@ -343,7 +487,11 @@ async fn list_sessions(dir: String) -> Vec<SessionInfo> {
             if title.is_empty() {
                 return None; // empty sessions (opened, never used) stay out of the list
             }
-            Some(SessionInfo { path: e.path().to_string_lossy().into_owned(), modified, title })
+            Some(SessionInfo {
+                path: e.path().to_string_lossy().into_owned(),
+                modified,
+                title,
+            })
         })
         .collect();
     out.sort_by(|a, b| b.modified.cmp(&a.modified));
@@ -357,7 +505,17 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(shared.clone())
-        .invoke_handler(tauri::generate_handler![pi_send, sidecar_status, sidecar_restart, sage_cli, list_sessions, delete_session, open_pi_terminal])
+        .invoke_handler(tauri::generate_handler![
+            pi_send,
+            sidecar_status,
+            sidecar_restart,
+            sage_cli,
+            list_sessions,
+            delete_session,
+            open_pi_terminal,
+            read_study_pdf,
+            source_reader::source_reader
+        ])
         .setup(|app| {
             let (h, s) = (app.handle().clone(), app.state::<Shared>().inner().clone());
             // Off the main thread so the window paints while Sage warms up.

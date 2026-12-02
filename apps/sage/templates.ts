@@ -2,14 +2,15 @@
 // and always work. No answer key ever goes into a page: the learner's work comes back as text and is graded off-page.
 // Every page calls sage.submit(text) (SUBMIT_HELPER, added by the tool).
 
+// use: when the template is the right test; data: its shape and a small example, so the tutor never guesses the format.
 export const TEMPLATES = {
-  match: "{ left: string[], right: string[] }: pair each left item with a right item (right list is shuffled)",
-  order: "{ items: string[] }: put the steps in order (shuffled for the learner; give them in the right order)",
-  sort: "{ items: string[], categories: string[] }: put each item in a category",
-  cloze: "{ text: string }: fill the gaps; write each gap as ___ in the text",
-  table: "{ columns: string[], rows: string[] }: fill a table (first column = row labels)",
-  plot: "{ xmin, xmax, ymin, ymax: number, xlabel?: string, ylabel?: string }: click to place points on axes",
-  code: "{ starter?: string }: write and run JavaScript; console output is shown and submitted with the code",
+  match: { use: "terms ↔ meanings, causes ↔ effects, symbols ↔ names (the right list is shuffled)", data: '{ left: string[], right: string[] }, e.g. { "left": ["mitosis", "meiosis"], "right": ["two identical cells", "four varied cells"] }' },
+  order: { use: "the steps of a method, a process or a timeline (give them in the right order; the learner sees them shuffled)", data: '{ items: string[] }, e.g. { "items": ["read the question", "pick the method", "solve", "check units"] }' },
+  sort: { use: "grouping cases by the rule, type or category they belong to", data: '{ items: string[], categories: string[] }, e.g. { "items": ["3/4", "π", "√2"], "categories": ["rational", "irrational"] }' },
+  cloze: { use: "key terms or forms recalled in context (write each gap as ___)", data: '{ text: string }, e.g. { "text": "Force equals ___ times ___." }' },
+  table: { use: "a side-by-side comparison or a grid to fill (first column = row labels)", data: '{ columns: string[], rows: string[] }, e.g. { "columns": ["", "mitosis", "meiosis"], "rows": ["cells made", "identical?"] }' },
+  plot: { use: "reading, sketching or predicting a graph (the learner clicks to place points)", data: '{ xmin, xmax, ymin, ymax: number, xlabel?: string, ylabel?: string }, e.g. { "xmin": 0, "xmax": 10, "ymin": 0, "ymax": 50, "xlabel": "time (s)", "ylabel": "distance (m)" }' },
+  code: { use: "writing, running or fixing a short program (JavaScript; console output is submitted with the code)", data: '{ starter?: string }, e.g. { "starter": "function sum(a) {\\n  // your code\\n}" }' },
 } as const;
 export type Template = keyof typeof TEMPLATES;
 
@@ -21,15 +22,15 @@ const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
 const STYLE = `<style>
 :root{color-scheme:light;--ink:#262923;--muted:#62685f;--line:#d2d5ca;--paper:#f6f3ed;--surface:#fffdf8;--accent:#355e48;--soft:#e3ece5}
-*{box-sizing:border-box}body{margin:0;padding:1.4rem;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,"Segoe UI",sans-serif}
-h1{font-size:1.15rem;margin:0 0 .3rem}.q{color:var(--muted);margin:0 0 1rem}
+*{box-sizing:border-box}body{margin:0;padding:1.4rem;background:var(--paper);color:var(--ink);font:15px/1.55 var(--font,system-ui,"Segoe UI",sans-serif)}
+h1{font-size:1.15rem;margin:0 0 .3rem;font-family:var(--display,inherit)}.q{color:var(--muted);margin:0 0 1rem}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:.6rem;padding:1rem;margin-bottom:1rem}
 button{font:inherit;font-weight:600;padding:.4rem .8rem;border:1px solid var(--line);border-radius:.45rem;background:var(--surface);color:var(--ink);cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button:hover{border-color:var(--muted)}
-select,input,textarea{font:inherit;padding:.35rem .5rem;border:1px solid var(--line);border-radius:.4rem;background:#fff;color:var(--ink)}
+button.primary{background:var(--primary,var(--accent));border-color:var(--primary,var(--accent));color:var(--on-primary,#fff)}button:hover{border-color:var(--muted)}
+select,input,textarea{font:inherit;padding:.35rem .5rem;border:1px solid var(--line);border-radius:.4rem;background:var(--surface);color:var(--ink)}
 .row{display:flex;gap:.6rem;align-items:center;margin:.35rem 0;flex-wrap:wrap}.grow{flex:1}
-.item{background:#fff;border:1px solid var(--line);border-radius:.45rem;padding:.45rem .7rem}
-table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.3rem}th{background:var(--soft)}
+.item{background:var(--surface);border:1px solid var(--line);border-radius:.45rem;padding:.45rem .7rem}
+table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.3rem}th{background:var(--accent-soft,var(--soft))}
 pre{background:#1e221e;color:#eeeae1;padding:.7rem;border-radius:.45rem;white-space:pre-wrap;min-height:2.5rem}
 .done{color:var(--accent);font-weight:600}</style>`;
 
@@ -68,7 +69,7 @@ function mv(i,d){var j=i+d;if(j<0||j>=I.length)return;var t=I[i];I[i]=I[j];I[j]=
     }
     case "plot": {
       const ax = { x0: num(d.xmin, -10), x1: num(d.xmax, 10), y0: num(d.ymin, -10), y1: num(d.ymax, 10), xl: String(d.xlabel ?? "x"), yl: String(d.ylabel ?? "y") };
-      return `<div class="card"><canvas id="cv" width="520" height="380" style="max-width:100%;background:#fff;border:1px solid var(--line);border-radius:.4rem;cursor:crosshair"></canvas>
+      return `<div class="card"><canvas id="cv" width="520" height="380" style="max-width:100%;background:var(--surface);border:1px solid var(--line);border-radius:.4rem;cursor:crosshair"></canvas>
 <div class="row"><button onclick="P.pop();draw()">Undo point</button><button onclick="P=[];draw()">Clear</button><span id="pts" class="q"></span></div></div>
 <script>var A=${json(ax)},P=[],cv=document.getElementById("cv"),g=cv.getContext("2d"),W=cv.width,H=cv.height,m=36;
 function X(x){return m+(x-A.x0)/(A.x1-A.x0)*(W-2*m)}function Y(y){return H-m-(y-A.y0)/(A.y1-A.y0)*(H-2*m)}

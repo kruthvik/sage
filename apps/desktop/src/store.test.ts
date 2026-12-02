@@ -1,5 +1,5 @@
 // The Pi record reducer: streaming reconstruction, tool runs, dialogs and the lesson widget.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { store } from "./lib/store.svelte.ts";
 
 const feed = (...rs: object[]) => rs.forEach(r => store.pi.receive(JSON.stringify(r)));
@@ -127,6 +127,40 @@ test("while a question waits, messages go to Sage on the side; Start waits for t
   store.pi.call = realCall; store.pi.send = realSend;
 });
 
+test("a statement asking for help does not close a waiting assessment", async () => {
+  const call = vi.spyOn(store.pi, "call").mockResolvedValue({});
+  const send = vi.spyOn(store.pi, "send").mockResolvedValue(undefined);
+  store.status = { state: "ready" };
+  try {
+    feed({ type: "extension_ui_request", id: "assessment-help", method: "input", title: "Sage form\nRound", placeholder: '{"questions":[]}' });
+    await store.send("I'm confused about question 2");
+    expect(store.dialogs.find(d => d.id === "assessment-help")).toMatchObject({ ask: true, prefill: '{"questions":[]}' });
+    expect(call).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("/sage-side ") }));
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    store.dialogs = store.dialogs.filter(d => d.id !== "assessment-help");
+    store.side = [];
+    call.mockRestore(); send.mockRestore();
+  }
+});
+
+test("account updates and stale form requests cannot move an assessment between sessions", async () => {
+  const previous = store.state;
+  store.state = { sessionId: "a", sessionFile: "a.jsonl" };
+  const call = vi.spyOn(store.pi, "call").mockImplementation(async cmd => cmd.type === "get_state" ? { sessionId: "b", sessionFile: "b.jsonl" } : {});
+  const form = (sessionId: string) => ({ type: "extension_ui_request", id: `form-${sessionId}`, method: "input", title: "Sage form\nRound",
+    placeholder: JSON.stringify({ assessment: { sessionId, attemptId: "same", revision: "v1" }, questions: [] }) });
+  try {
+    feed({ type: "extension_ui_request", method: "setWidget", widgetKey: "sage-auth", widgetLines: ['{"busy":""}'] });
+    await Promise.resolve();
+    expect(store.state.sessionId).toBe("a");
+    await store.refresh();
+    expect(store.state.sessionId).toBe("b");
+    feed(form("a"), form("b"));
+    expect(store.dialogs.map(d => d.id)).toEqual(["form-b"]);
+  } finally { call.mockRestore(); store.state = previous; store.dialogs = []; }
+});
+
 test("a question under a whiteboard goes to Sage with the reply and the step; the answer lands on that board", async () => {
   const sent: any[] = [];
   const realCall = store.pi.call.bind(store.pi);
@@ -162,4 +196,12 @@ test("an activity's page waits for Start; a sign-in prompt is marked for Setting
   feed({ type: "extension_ui_request", id: "wa", method: "setWidget", widgetKey: "sage-auth", widgetLines: [JSON.stringify({ providers: [], busy: "", step: {} })] });
   expect(store.dialogs.some(x => x.auth)).toBe(false); // a finished sign-in leaves no prompt behind
   browser.open = realOpen; store.dialogs = [];
+});
+
+test("a stale-ctx extension error after a session switch shows no toast; other extension errors do", () => {
+  store.toasts = [];
+  feed({ type: "extension_error", extensionPath: "C:/x/npm/node_modules/pi-usage/dist/index.ts", event: "session_start", error: "This extension ctx is stale after session replacement or reload." });
+  expect(store.toasts).toEqual([]);
+  feed({ type: "extension_error", extensionPath: "C:/x/ext/notes.ts", event: "agent_end", error: "boom" });
+  expect(store.toasts.map(t => t.text)).toEqual(["An extension failed (notes.ts, agent_end): boom"]);
 });

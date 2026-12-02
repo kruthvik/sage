@@ -1,6 +1,7 @@
 // Subagents: heavy side work (visuals, 3D demos, research, novice role-play) runs in a child Pi session
 // so the lesson stays fast. Activities are in activities.ts, the lesson/nodes in lesson.ts.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
 import * as pi from "@earendil-works/pi-coding-agent";
@@ -10,14 +11,24 @@ import { definePrompt } from "./prompts.ts";
 
 export const sessionModels = new WeakMap<pi.ExtensionContext["sessionManager"], pi.ModelRuntime>();
 
+/** Which kind of side work a child session does: Settings → Models can give each its own model. */
+export type HelperRole = "helper" | "grader";
+/** "provider/modelId" chosen for a role, or "" for the tutor's model. sage.ts points it at the tutor settings. */
+export let roleModel = (_role: HelperRole) => "";
+export const setRoleModel = (f: typeof roleModel) => { roleModel = f; };
+
 /** Run one child Pi session with its own prompt and return its final reply. */
-export async function subagent(ctx: ExtensionContext, agentDir: string, cwd: string, system: string, task: string, signal?: AbortSignal, tools = ["read", "write", "bash"], images: { type: "image"; data: string; mimeType: string }[] = []) {
+export async function subagent(ctx: ExtensionContext, agentDir: string, cwd: string, system: string, task: string, signal?: AbortSignal, tools = ["read", "write", "bash", "run"], images: { type: "image"; data: string; mimeType: string }[] = [], role: HelperRole = "helper") {
   if (!ctx.model) throw new Error("Pick a model with /model first");
+  if (tools.includes("bash")) { const shell = shellTool(); tools = tools.map(t => (t === "bash" ? shell : t)); }
   const loader = new pi.DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt: system, appendSystemPromptOverride: () => [] });
   await loader.reload();
   // Use the parent’s provider registry without loading its extensions into the child session.
   const modelRuntime = sessionModels.get(ctx.sessionManager) ?? await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
-  const { session } = await pi.createAgentSession({ cwd, agentDir, model: ctx.model, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd), resourceLoader: loader, tools });
+  const [provider = "", ...id] = roleModel(role).split("/");
+  // A chosen model that is gone (signed out, removed) falls back to the tutor's, so side work never just stops.
+  const model = (provider && modelRuntime.getModel(provider, id.join("/"))) || ctx.model;
+  const { session } = await pi.createAgentSession({ cwd, agentDir, model, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd), resourceLoader: loader, tools, customTools: tools.includes("run") ? [runTool(cwd)] : [] });
   const stop = () => void session.abort().catch(() => undefined);
   signal?.addEventListener("abort", stop, { once: true });
   // shortcut: fixed 5-minute cap; make it configurable if real visuals need longer.
@@ -63,8 +74,43 @@ export const pageText = (html: string) => html
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
   .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
 
+/** The shell tool that works here: Pi's bash needs a bash (Git Bash on Windows); without one, Pi's PowerShell tool. */
+export const shellTool = () => { try { pi.getShellConfig(); return "bash"; } catch { return "powershell"; } };
+
+/** Python on PATH, skipping Windows' Microsoft Store stub (WindowsApps), which only opens the Store. */
+const python = () => ["python", "python3", "py"].map(p => Bun.which(p)).find(p => p && !/WindowsApps/i.test(p));
+
+/** Scripts on any computer: Pi's bash needs Git Bash on Windows, but the Bun that runs Sage is always there. */
+export const runTool = (cwd: string) => pi.defineTool({
+  name: "run", label: "Run a script",
+  description: "Run a script in the study folder and get its output and exit code. ts (TypeScript/JavaScript on Bun: fetch, file access, npm imports) works on every computer; python only if it is installed. Use it freely to compute, check an answer or a worked example, test the learner's code, simulate, generate data or parse a file, instead of working anything out in your head. Print what you need with console.log / print.",
+  parameters: Type.Object({
+    language: Type.Union([Type.Literal("ts"), Type.Literal("python")]),
+    code: Type.String(),
+    timeout: Type.Optional(Type.Number({ description: "seconds, default 60, at most 300" })),
+  }),
+  async execute(_id, { language, code, timeout }, signal) {
+    const exe = language === "python" ? python() : process.execPath;
+    if (!exe) return text("Python is not installed on this computer. Write it in ts instead.");
+    const tmp = mkdtempSync(join(tmpdir(), "sage-run-")), file = join(tmp, language === "python" ? "script.py" : "script.ts");
+    writeFileSync(file, code);
+    try {
+      const p = Bun.spawn([exe, file], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+      const kill = () => p.kill();
+      signal?.addEventListener("abort", kill, { once: true });
+      const timer = setTimeout(kill, Math.min(Math.max(timeout ?? 60, 1), 300) * 1000);
+      const [out, err, code_] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      clearTimeout(timer); signal?.removeEventListener("abort", kill);
+      const all = [out.trim(), err.trim() && `stderr:\n${err.trim()}`].filter(Boolean).join("\n\n") || "(no output)";
+      const shown = all.length > 20_000 ? `…(first ${all.length - 20_000} characters cut)\n${all.slice(-20_000)}` : all;
+      return text(`${p.signalCode ? `Stopped (${signal?.aborted ? "cancelled" : "timed out"}).` : `Exit code ${code_}.`}\n${shown}`);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  },
+});
+
 export function tutorTools(agentDir: string, study: string) {
   return (api: ExtensionAPI) => {
+    api.registerTool(runTool(study));
     api.registerTool({
       name: "visual", label: "Visual / 3D demo",
       description: "Have a subagent build an interactive visual (diagram, graph, simulation or rotatable 3D demo) as an HTML page and show it in the learner's browser pane. Use when a picture or something to play with beats words. Give a precise brief: what to show, values, what the learner should notice.",

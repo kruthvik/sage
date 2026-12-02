@@ -1,0 +1,39 @@
+schema: spec-driven
+
+context: |
+  Sage is a local-first AI tutor for exam preparation and general learning. Optimize for user delight, architectural clarity, and minimal complexity.
+  Teach before testing except in the explicitly selected PTASD study method. Use independent grading and count only unaided work toward mastery.
+  Use the Bun and TypeScript workspace. The desktop app uses Svelte 5, Vite, and Tauri 2 (Rust), with a Windows x64 alpha installer.
+  The desktop shell runs the Pi-based tutor in apps/sage as a Bun sidecar. The browser preview is for development. The desktop app does not depend on apps/server.
+  Sage stores study data and provider sign-in in its own local profile. Inference can send prompts and shared study material to the selected provider.
+  Supported desktop builds report only aggregate active study time and completed lesson counts by default. Preserve saved opt-outs and exclude identifiers and study content.
+  From the repository root, run bun install --frozen-lockfile for setup. Run bun run typecheck and bun test for non-desktop checks.
+  From apps/desktop, run bun run check (Svelte) and bun run test (Vitest). The root checks exclude the desktop app.
+  For Rust shell changes, run cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml from the repository root with the Tauri prerequisites installed.
+
+rules:
+  proposal:
+    - Challenge weak assumptions in the initial prompt before locking scope.
+    - Present 2 to 3 genuinely distinct approaches, including at least one simpler or higher-leverage unconventional option, then recommend the strongest one with clear tradeoffs.
+    - State what is explicitly out of scope.
+  specs:
+    - Specify observable user and system behavior only using testable GIVEN/WHEN/THEN scenarios.
+    - Never hard-code internal function names, file layouts, or implementation mechanics in specs so the engineering phase retains full creative agency.
+  design:
+    - Design the cleanest, most idiomatic architecture that satisfies the spec rather than mirroring the prompt literally.
+    - Highlight UX, failure-mode, and performance opportunities worth elevating without adding speculative bloat.
+  tasks:
+    - Keep tasks atomic with concrete verification steps (typecheck, tests, or live browser/detector checks).
+    - If implementation reveals a superior approach, pause to update the spec via /opsx-update rather than shipping a worse design blindly.
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

@@ -29,6 +29,9 @@ export function cramNote(lesson: Lesson, now = new Date()) {
   const { mastered, todo, perNode, rest } = pace(lesson, now);
   const parts = [`Pace (info only): ${hm(elapsed(lesson, now))} this sitting, ${mastered} node${mastered === 1 ? "" : "s"} mastered${perNode === undefined ? "" : `, ~${perNode} min each; the ${todo} left would take ~${rest} min at this pace`}${lesson.budget ? ` (they planned ~${hm(lesson.budget)})` : ""}. Go at the learner's pace: don't rush, cut teaching or bring up time unless they do.`];
   if (!todo) parts.push("Every node is done: offer the exit check.");
+  // Skipping is always allowed; running over the planned time is one moment worth reminding them of it, once.
+  else if (lesson.budget && rest !== undefined && elapsed(lesson, now) + rest > lesson.budget * 1.1)
+    parts.push("At the next topic boundary, if you haven't already, mention once that they can test out of, or skip, a topic they already know (they just say so). Never push it.");
   return `\n${parts.join(" ")}`;
 }
 

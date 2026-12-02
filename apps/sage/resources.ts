@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { PASS } from "./mastery.ts";
-import { lessonStore, refreshFooter, show, slug, sourcesDir, text, type Lesson } from "./lesson.ts";
+import { lessonStore, ownerSession, refreshFooter, show, slug, sourcesDir, text, type Lesson } from "./lesson.ts";
 import { definePrompt } from "./prompts.ts";
 import { subagent } from "./tools.ts";
 import { jsonIn } from "./board.ts";
@@ -31,11 +31,13 @@ export const CHEATSHEET = [
 /** type → [menu label, what to write]. "file" types are saved with make_resource; the others are a map or a reply. */
 export const RESOURCES = {
   cheatsheet: ["Cheat sheet", "file", CHEATSHEET],
+  // guide … other: what a resource chat (studio.ts) and the helper are told to make
   guide: ["Study guide", "file", "Per node: the main ideas in plain words and its key terms. Then 8-12 short-answer questions and 2-3 long-answer questions, with an answer key at the end under '## Answers'."],
   flashcards: ["Flashcards", "file", "15-30 cards, one fact, rule or distinction per card. The front asks for recall (not recognition), the back answers in one or two lines. Pass them as `cards`, not markdown."],
   test: ["Practice test", "file", "A full practice test in the exam's real format, length and mark allocation. If the sources have past papers or sample questions, mimic them (style, wording, traps). New questions, not ones already asked. A '## Mark scheme' at the end with marks per point."],
   worked: ["Worked examples", "file", "4-8 solved problems in the exam's format, each step explained (most on the hardest step), each with the trap to avoid."],
   mistakes: ["My mistakes", "file", "Every real mistake listed below, grouped by node: what I answered (quoted exactly, as \"You wrote: …\"), why it's wrong, the right idea, and a one-line rule to avoid it next time. If there are none, say so in one line and do not call make_resource."],
+  faq: ["FAQ", "file", "15-25 questions a learner would really ask about this material, from basic to subtle, grouped by topic, each answered in 2-5 sentences. Cite the source file and page after each answer, like [notes.pdf p.12], when it comes from the sources."],
   summary: ["Summary", "file", "A one-page briefing: what the topic is, the main ideas in order and how they connect, then 5 key takeaways."],
   glossary: ["Glossary", "file", "Every term the lesson uses, A-Z, each with a one-line definition and a short example. Mark terms that are easy to confuse with each other."],
   timeline: ["Timeline", "file", "The events, steps or stages in order, as a table: when or step, what happens, why it matters."],
@@ -47,16 +49,16 @@ export const RESOURCES = {
 export type ResourceType = keyof typeof RESOURCES;
 const FILE_TYPES = (Object.keys(RESOURCES) as ResourceType[]).filter(k => RESOURCES[k][1] === "file");
 
-/** Filed by itself: one folder per lesson, so the learner never sorts anything. */
-const resourcesDir = (study: string, lesson?: Lesson) => join(study, "resources", ...(lesson ? [slug(lesson.topic)] : []));
+/** Filed by itself: one folder per lesson, so the learner never sorts anything. Made before the session has a lesson:
+ *  one folder per session, so a new session never shows another session's files. */
+const resourcesDir = (study: string, lesson?: Lesson) => join(study, "resources", ...(lesson ? [slug(lesson.topic)] : ownerSession(study) ? ["sessions", ownerSession(study)] : []));
 const sheetFile = (study: string, lesson: Lesson) => join(resourcesDir(study, lesson), `${slug(`${lesson.topic} cheat sheet`)}.md`);
 
-/** This lesson's saved resources, newest first (the app lists them under the lesson). */
+/** This lesson's saved resources plus the ones this session made before it had a lesson, newest first. */
 export function listResources(study: string, lesson?: Lesson) {
-  const dir = resourcesDir(study, lesson);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter(f => /\.(md|html|pdf)$/.test(f) && statSync(join(dir, f)).isFile() && !f.endsWith(".cards.md"))
-    .map(f => ({ file: join(dir, f), name: f.endsWith(".pdf") ? `${f.slice(0, -4)} (PDF)` : f.replace(/\.(md|html)$/, ""), at: statSync(join(dir, f)).mtimeMs }))
+  const dirs = [...new Set([resourcesDir(study, lesson), resourcesDir(study)])].filter(d => existsSync(d));
+  return dirs.flatMap(dir => readdirSync(dir).filter(f => /\.(md|html|pdf)$/.test(f) && statSync(join(dir, f)).isFile() && !f.endsWith(".cards.md"))
+    .map(f => ({ file: join(dir, f), name: f.endsWith(".pdf") ? `${f.slice(0, -4)} (PDF)` : f.replace(/\.(md|html)$/, ""), at: statSync(join(dir, f)).mtimeMs })))
     .sort((a, b) => b.at - a.at).slice(0, 30).map(({ file, name }) => ({ file, name }));
 }
 
@@ -112,22 +114,40 @@ export function findChromium(): string | undefined {
   return paths.find(p => p && existsSync(p));
 }
 
-/** Markdown → a print-ready page: Markdown and maths typeset in the page (marked + KaTeX from the CDN, as activities use).
- *  Maths is taken out before Markdown runs, so underscores and stars in it survive. Offline, the plain text is printed. */
+// Code first (left as is), then the chat's maths rule (desktop src/lib/md.ts): $$…$$, \[…\], \(…\), and $…$ only when it
+// holds a command, ^, _ or braces, so "$500 and $200" stays text.
+const PRINT_MATH = String.raw`(\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60\n]+\x60)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\p{N}])\$([^$\n]+?)\$(?!\p{N})`;
+const PRINT_SCRIPT = String.raw`const md=__MD__,doc=document.getElementById("doc"),math=[];
+const held=md.replace(new RegExp(__RE__,"gu"),(all,code,dd,br,pa,d)=>{
+  if(code!==undefined||(d!==undefined&&!/\\[a-zA-Z]|[\^_{]/.test(d)))return all;
+  return "@@M"+(math.push([(dd??br??pa??d).trim(),dd!==undefined||br!==undefined])-1)+"@@"});
+try{doc.innerHTML=marked.parse(held).replace(/@@M(\d+)@@/g,(_,k)=>{const[s,d]=math[k];try{return katex.renderToString(s,{displayMode:d,throwOnError:false,strict:"ignore"})}catch(e){return s}})}
+catch(e){doc.style.whiteSpace="pre-wrap";doc.textContent=md}
+for(const c of doc.querySelectorAll("pre>code.language-mermaid")){const p=document.createElement("pre");p.className="mermaid";p.textContent=c.textContent;c.parentElement.replaceWith(p)}
+for(const q of doc.querySelectorAll("blockquote")){const p=q.querySelector("p");const m=p&&p.innerHTML.match(/^\s*\[!(\w+)\]\s*/);if(!m)continue;const k=m[1].toLowerCase();q.classList.add("c-"+k);p.innerHTML='<span class="c-label">'+k+"</span>"+p.innerHTML.slice(m[0].length)}
+doc.innerHTML=doc.innerHTML.replace(/==(?=\S)([^=<\n]+?)(?<=\S)==/g,"<mark>$1</mark>");
+if(window.hljs)hljs.highlightAll();
+if(window.mermaid){mermaid.initialize({startOnLoad:false,theme:"neutral"});mermaid.run()}`;
+
+/** Markdown → a print-ready page: GitHub Markdown, LaTeX maths and chemistry (KaTeX + mhchem), mermaid diagrams and
+ *  highlighted code, from the CDN as activities use. Maths and code are held out while Markdown runs, so their
+ *  underscores and stars survive. Offline, the plain text is printed. */
 export function printPage(title: string, md: string) {
-  const data = JSON.stringify(md.replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, (_, k: string) => `**${k[0]}${k.slice(1).toLowerCase()}:**`)).replace(/</g, "\\u003c");
+  const data = JSON.stringify(md).replace(/</g, "\\u003c");
+  const script = PRINT_SCRIPT.replace("__RE__", () => JSON.stringify(PRINT_MATH)).replace("__MD__", () => data); // the learner's text last, so it is never searched
   const t = title.replace(/[<&]/g, c => (c === "<" ? "&lt;" : "&amp;"));
   return `<!doctype html><html><head><meta charset="utf-8"><title>${t}</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<style>@page{size:A4;margin:13mm}body{font:10.5pt/1.4 "Segoe UI",system-ui,sans-serif;color:#222;margin:0}h1{font-size:17pt;margin:0 0 6pt}h2{font-size:12.5pt;margin:12pt 0 4pt;padding-bottom:2pt;border-bottom:1px solid #ccc}h3{font-size:11pt;margin:9pt 0 3pt}p,ul,ol{margin:3pt 0}table{border-collapse:collapse;margin:5pt 0}td,th{border:1px solid #bbb;padding:2pt 5pt;vertical-align:top;text-align:left}th{background:#f1efe8}code{font:9pt Consolas,monospace;background:#f4f4f4}pre{font:9pt/1.35 Consolas,monospace;background:#f4f4f4;padding:5pt;white-space:pre-wrap}blockquote{margin:5pt 0;padding:4pt 8pt;border-left:3pt solid #c8a200;background:#fbf7e6}h2,h3{break-after:avoid}tr,li,blockquote,pre{break-inside:avoid}</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/styles/github.min.css">
+<style>@page{size:A4;margin:14mm 13mm}:root{--ink:#1d2330;--muted:#5d6675;--line:#d9dee7;--accent:#1f6f8b;--soft:#eef5f8}body{font:10.5pt/1.5 "Segoe UI",system-ui,sans-serif;color:var(--ink);margin:0}h1{font-size:19pt;line-height:1.2;margin:0 0 4pt;color:var(--accent)}h1+p{color:var(--muted);margin-bottom:10pt}h2{font-size:13pt;margin:14pt 0 5pt;padding:3pt 0 3pt 8pt;border-left:4pt solid var(--accent);background:var(--soft)}h3{font-size:11pt;margin:10pt 0 3pt;color:var(--accent)}p,ul,ol{margin:3pt 0}li{margin:1.5pt 0}li::marker{color:var(--accent)}strong{color:#0f1720}mark{background:#fff1a8;padding:0 2pt;border-radius:2pt}hr{border:0;border-top:1px solid var(--line);margin:12pt 0}table{border-collapse:collapse;margin:6pt 0;width:100%;font-size:9.8pt}td,th{border:1px solid var(--line);padding:3pt 6pt;vertical-align:top;text-align:left}th{background:var(--accent);color:#fff;font-weight:600}tr:nth-child(even) td{background:#f7f9fb}code{font:9pt Consolas,monospace;background:#f2f4f7;padding:0 2pt;border-radius:2pt}pre{font:9pt/1.35 Consolas,monospace;background:#f2f4f7;padding:6pt;white-space:pre-wrap;border-radius:4pt}pre code{background:none;padding:0}pre code.hljs{padding:0;background:none}pre.mermaid{background:none;text-align:center}.katex-display{margin:5pt 0;overflow:hidden}blockquote{margin:6pt 0;padding:5pt 9pt;border-left:3.5pt solid #9aa4b2;background:#f6f7f9;border-radius:0 4pt 4pt 0}blockquote>p:first-child{margin-top:0}blockquote>p:last-child{margin-bottom:0}.c-label{display:block;font-size:8pt;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:2pt}.c-tip{border-color:#2e8b57;background:#eef8f1}.c-tip .c-label{color:#2e8b57}.c-note,.c-definition,.c-summary{border-color:var(--accent);background:var(--soft)}.c-note .c-label,.c-definition .c-label,.c-summary .c-label{color:var(--accent)}.c-rule,.c-important{border-color:#6b4fbb;background:#f3f0fb}.c-rule .c-label,.c-important .c-label{color:#6b4fbb}.c-example{border-color:#b7791f;background:#fdf6e8}.c-example .c-label{color:#b7791f}.c-mistake,.c-warning,.c-caution{border-color:#c0392b;background:#fdeeec}.c-mistake .c-label,.c-warning .c-label,.c-caution .c-label{color:#c0392b}h2,h3{break-after:avoid}tr,li,blockquote,pre,.katex-display{break-inside:avoid}</style>
 </head><body><main id="doc"></main>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/mhchem.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
 <script>
-const md=${data},doc=document.getElementById("doc"),math=[];
-const held=md.replace(/\\$\\$([\\s\\S]+?)\\$\\$|\\$([^$\\n]+?)\\$/g,(m,d,i)=>"@@M"+(math.push([d===undefined?i:d,d!==undefined])-1)+"@@");
-try{doc.innerHTML=marked.parse(held).replace(/@@M(\\d+)@@/g,(_,k)=>{const[s,d]=math[k];try{return katex.renderToString(s,{displayMode:d,throwOnError:false})}catch(e){return s}})}
-catch(e){doc.style.whiteSpace="pre-wrap";doc.textContent=md}
+${script}
 </script></body></html>`;
 }
 
@@ -174,8 +194,9 @@ async function saveResource(study: string, type: ResourceType, title: string, r:
 }
 
 const GEN_PROMPT = definePrompt("generate", "Review materials", "Writes the review materials the learner makes from the lesson panel's Generate box, apart from the lesson chat.", `You write one study resource for a learner, from their lesson, their real mistakes and their source files. Read the source files you need with the read tool; be exact, and use the terms and methods the sources use. Teach nothing they were not taught.
-Use bash to compute or check what you write (that a worked example's numbers add up, that a table balances). Do not write or save files with it: your reply is the resource, and Sage files it, lists it and prints it to PDF when asked.
-Reply with the resource only, as Markdown with $…$ maths, starting with "# <short title>". No preface, no closing remarks.
+Use run to compute or check what you write (that a worked example's numbers add up, that a table balances). Do not write or save files with it or bash: your reply is the resource, and Sage files it, lists it and prints it to PDF when asked.
+Make it look designed, not dumped: a one-line subtitle under the title (what it covers and for which exam), ## sections in a logical order, tables for every comparison or list of forms, bold key terms, ==highlight== for the few things to memorise, and callouts as "> [!TIP]", "> [!MISTAKE]", "> [!RULE]", "> [!EXAMPLE]" or "> [!SUMMARY]" for traps, rules and worked examples. Short paragraphs; no walls of text. Leave out empty entries and filler (no "no direct antonym", "none", "N/A" lines).
+Reply with the resource only, as GitHub Markdown with LaTeX maths ($…$ inline, $$…$$ display), chemistry as $\\ce{…}$, diagrams as mermaid code blocks and fenced code, starting with "# <short title>". No preface, no closing remarks.
 If the learner asked for something interactive (a self-check drill, a sortable table, a small game), reply instead with one complete HTML page (CDN libraries are fine), starting with <!doctype html>.
 For flashcards, reply instead with ONE JSON object and nothing else: {"title": "...", "cards": [{"front": "...", "back": "..."}]}.`);
 
@@ -191,20 +212,27 @@ export function parseGenerated(type: ResourceType, reply: string, fallback: stri
   return { title: body.match(/^#\s+(.+)$/m)?.[1]?.trim().slice(0, 80) || fallback, markdown: body };
 }
 
-export function resourceFeatures(study: string, agentDir = "", make = (ctx: ExtensionContext, task: string) => subagent(ctx, agentDir, study, GEN_PROMPT(study), task, undefined, ["read", "ls", "grep", "find", "bash"])) {
+export function resourceFeatures(study: string, agentDir = "", make = (ctx: ExtensionContext, task: string) => subagent(ctx, agentDir, study, GEN_PROMPT(study), task, undefined, ["read", "ls", "grep", "find", "bash", "run"])) {
   return (api: ExtensionAPI) => {
-    // JSON {id, type, focus, pdf}: the lesson panel's Generate box. A helper session writes it, apart from the lesson chat, so
-    // the tutor's context stays clean. Answers through the "sage-generate" widget ({id, file, title, note} or {id, error}); returns at once.
+    // JSON {id, type, focus, pdf, scope, length, level, interactive}: the lesson panel's Generate box. A helper session writes
+    // it, apart from the lesson chat, so the tutor's context stays clean. Answers through the "sage-generate" widget
+    // ({id, file, title, note} or {id, error}); returns at once.
     api.registerCommand("sage-generate", { description: "(desktop app) make a review resource with a helper, outside the chat", handler: async (args, ctx) => {
-      let p: { id?: unknown; type?: unknown; focus?: unknown; pdf?: unknown };
+      let p: { id?: unknown; type?: unknown; focus?: unknown; pdf?: unknown; scope?: unknown; length?: unknown; level?: unknown; interactive?: unknown };
       try { p = JSON.parse(args); } catch { return; }
       const id = String(p.id ?? ""), type = String(p.type ?? "") as ResourceType, focus = String(p.focus ?? "").trim().slice(0, 500);
       const reply = (v: { file?: string; title?: string; error?: string; note?: string }) => ctx.ui.setWidget("sage-generate", [JSON.stringify({ id, ...v })]);
       if (!FILE_TYPES.includes(type)) return reply({ error: "Sage cannot make that kind of resource here." });
       if (type === "other" && !focus) return reply({ error: "Say what to make in the box first." });
       const lesson = lessonStore(study).load(), [label, , what] = RESOURCES[type];
-      const ask = type === "other" ? `Make what the learner asked for: ${focus}` : `Make: ${label}, on ${focus || (lesson ? `the lesson "${lesson.topic}" (all nodes so far)` : "what the learner has studied")}.`;
-      const task = [ask, what, p.pdf ? "It will be printed to PDF (A4): write it to read well on paper." : "",
+      const node = lesson?.nodes[lesson.current];
+      const scope = { node: node ? `only the current node, "${node.title}"` : "", mistakes: "only the learner's graded misses below and the ideas behind them", sources: "only the learner's source files, not the lesson" }[String(p.scope)] ?? "";
+      const ask = type === "other" ? `Make what the learner asked for: ${focus}` : `Make: ${label}, on ${focus || scope || (lesson ? `the lesson "${lesson.topic}" (all nodes so far)` : "what the learner has studied")}.`;
+      const length = { short: "Keep it short: about half the usual length, only the essentials.", long: "Make it thorough: about twice the usual length, with more items and examples." }[String(p.length)] ?? "";
+      const level = { easier: "Pitch it easier than the lesson: plain words, more scaffolding.", harder: "Pitch it harder than the lesson: exam-level and stretch items, fewer hints." }[String(p.level)] ?? "";
+      const task = [ask, what, focus && scope && type !== "other" ? `Scope: ${scope}.` : "", length, level,
+        p.interactive && type !== "flashcards" ? "Make it interactive: reply with one complete HTML page (self-check, reveal answers, score), not Markdown." : "",
+        p.pdf ? "It will be printed to PDF (A4): write it to read well on paper." : "",
         lesson ? `Lesson plan:\n${lesson.nodes.map((n, i) => `${i + 1}. ${n.title}`).join("\n")}${lesson.target ? `\nWhat the exam tests: ${lesson.target}` : ""}` : "",
         `Source files are in ${sourcesDir(study)} (read what you need).`, `The learner's graded misses:\n${missesText(lesson)}`].filter(Boolean).join("\n\n");
       void make(ctx, task).then(async r => {
@@ -236,7 +264,7 @@ export function resourceFeatures(study: string, agentDir = "", make = (ctx: Exte
 
     api.registerTool({
       name: "make_resource", label: "Study resource",
-      description: `Save a study resource the learner asked for (cheat sheet, study guide, flashcards, practice test, or anything else as type "other") to their resources folder, list it in their lesson panel and show it in the browser pane. Only when the learner asks (/make, or in words). Markdown with $…$ maths; flashcards as cards; an interactive review page (self-check drill, game, sortable table) as html. pdf: true also prints it to a PDF (A4) and shows that: use it whenever the learner wants a PDF, a printout or a file to keep. Always save resources with this tool, never with write or bash: only this tool files, lists, stamps and prints them. Never put a question the learner is about to be graded on in it.`,
+      description: `Save a study resource the learner asked for (cheat sheet, study guide, flashcards, practice test, or anything else as type "other") to their resources folder, list it in their lesson panel and show it in the browser pane. Only when the learner asks (/make, or in words). GitHub Markdown with LaTeX maths ($…$ inline, $$…$$ display), chemistry as $\\ce{…}$, diagrams as mermaid code blocks and fenced code; flashcards as cards; an interactive review page (self-check drill, game, sortable table) as html. pdf: true also prints it to a PDF (A4) and shows that: use it whenever the learner wants a PDF, a printout or a file to keep. Always save resources with this tool, never with write or bash: only this tool files, lists, stamps and prints them. Never put a question the learner is about to be graded on in it.`,
       parameters: Type.Object({
         type: Type.Union(FILE_TYPES.map(k => Type.Literal(k))), title: Type.String({ description: "short, e.g. 'Accruals cheat sheet'" }),
         markdown: Type.Optional(Type.String({ description: "the resource as Markdown (not for flashcards)" })),

@@ -5,15 +5,20 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ACTIVITIES, isDelayed, KIND_HELP, level, master, nextNode, nodeGaps, OPEN_KINDS, RULES, shortTermGaps, update, type Activity, type Attempt } from "./mastery.ts";
+import { isDelayed, level, master, nextNode, nodeGaps, RULES, shortTermGaps, update, type Activity, type Attempt } from "./mastery.ts";
 import { templatePage, TEMPLATES, type Template } from "./templates.ts";
-import { goTo, lessonStore, mixDue, PTASD_START, refreshFooter, reviewNudge, show, slug, strictnessOf, SUBMIT_HELPER, text, type Lesson } from "./lesson.ts";
+import { activityWidget, INLINE_TEMPLATES, REVISE } from "./study-widgets.ts";
+import { drillStatus, goTo, practiceOf, lessonStore, methodOf, mixDue, ownerSession, PTASD_START, refreshFooter, reviewNudge, sessionKey, show, slug, strictnessOf, SUBMIT_HELPER, text, THEME_TOKENS, type Lesson } from "./lesson.ts";
 import { cramReport, exitStartText } from "./cram.ts";
 import { subagent } from "./tools.ts";
 import { definePrompt } from "./prompts.ts";
 import { endSheetTask } from "./resources.ts";
+import { activityOf, askForm, checkItems, EXPECTED, FORM_ITEM, KIND, keyText, hostScore, needsGrader, QTEXT, REVIEW_NODE, waitFor, WIDGET_HELP, type AssessmentIdentity, type FormAnswers, type FormItem } from "./forms.ts";
+export { askForm, FORM_MARK, type FormItem } from "./forms.ts";
 
-const reviewNode = Type.Optional(Type.Integer({ minimum: 1, description: "the node this question is about, when it is not the current node: a due review, a mixed-in question on an earlier node, or an exit-check question; omit for the current node" }));
+/** Lesson fields only the learner's settings change (lesson.ts sage-lesson-set); a tool never overwrites them. */
+const LESSON_SETTINGS = ["strictness", "level", "longTerm", "method", "budget", "minutes", "why", "difficulty", "goal"] as const;
+const reviewNode = REVIEW_NODE;
 const inExit = (lesson: Lesson) => !!lesson.exit && !lesson.exit.done;
 export const inTest = (lesson: Lesson) => !!lesson.test && !lesson.test.done;
 // ENGINEERING_DEFAULT: answered "are you following?" checks before a node's practice may start.
@@ -23,19 +28,20 @@ export const LESSON_CHECKS = 2;
 export function needsLesson(lesson: Lesson, review_node?: number) {
   const i = targetNode(lesson, review_node), node = lesson.nodes[i];
   if (!node || i !== lesson.current || node.taughtAt || node.shortTermAt || inExit(lesson) || inTest(lesson)) return undefined;
-  if (lesson.method === "ptasd" && !node.pretest) return text(`Not yet: this is a PTASD node. ${PTASD_START}`);
-  if (lesson.method === "ptasd") return text(`Not yet: STUDY comes first. Teach what the pretest showed is missing (${node.pretest!.missed.length ? node.pretest!.missed.join("; ") : "nothing was missed: one short section on the finer points"}), in sections checked with lesson_check (${followedChecks(node)}/${checksNeeded(lesson, node)} followed so far), then call start_practice.`);
+  if (methodOf(lesson, i) === "drill") return undefined; // drill: questions from the start, no lesson
+  if (methodOf(lesson) === "ptasd" && !node.pretest) return text(`Not yet: this is a PTASD node. ${PTASD_START}`);
+  if (methodOf(lesson) === "ptasd") return text(`Not yet: STUDY comes first. Teach what the pretest showed is missing (${node.pretest!.missed.length ? node.pretest!.missed.join("; ") : "nothing was missed: call start_practice now"}), in sections checked with lesson_check (${followedChecks(node)}/${checksNeeded(lesson, node)} followed so far), then call start_practice.`);
   return text(`Not yet: teach node ${i + 1} "${node.title}" fully first. Give the lesson in sections (idea, rules, every subtopic and nuance, worked examples incl. exceptions and look-alikes) and after each section check the learner follows with lesson_check (${followedChecks(node)}/${LESSON_CHECKS} followed so far). Then call start_practice.`);
 }
 
 const followedChecks = (node: { checks?: { followed: boolean }[] }) => node.checks?.filter(c => c.followed).length ?? 0;
-/** A PTASD node whose pretest had no misses needs only one followed check: there is little left to study. */
-const checksNeeded = (lesson: Lesson, node: Lesson["nodes"][number]) => lesson.method === "ptasd" && node.pretest && !node.pretest.missed.length ? 1 : LESSON_CHECKS;
+/** A PTASD node whose pretest had no misses needs no study: practice (the real test of the how) starts at once. */
+const checksNeeded = (lesson: Lesson, node: Lesson["nodes"][number]) => methodOf(lesson) === "ptasd" && node.pretest && !node.pretest.missed.length ? 0 : LESSON_CHECKS;
 
 /** Judges a lesson-check answer against key points the tutor committed to before seeing it. Separate session: it never saw the lesson chat. */
 export type Judge = (ctx: ExtensionContext, question: string, expected: string, answer: string, signal?: AbortSignal) => Promise<string>;
 const JUDGE_PROMPT = definePrompt("judge", "Lesson-check judge", "Decides whether a lesson-check answer shows the key points. Must reply FOLLOWED or NOT FOLLOWED.", `You check whether a learner followed one section of a lesson. You get the check question, the key points a correct answer must show (written by the tutor BEFORE the learner answered), and the learner's answer.
-Be strict but fair. FOLLOWED only if the answer shows every key point correctly, in the learner's own words; informal wording and small slips are fine unless the slip is the point being tested. A wrong idea, a missing key point, a vague answer, or a rule repeated without showing it is understood = NOT FOLLOWED.
+Judge what the QUESTION asked, not more. A correct answer to the question as written = FOLLOWED, even when it is short, informal or misspelled, and even when the key points list extras (working, terms, a reason) that the question did not explicitly ask for. If the question asked for a reason or the working, a correct result with no reason or working = NOT FOLLOWED. A wrong idea, a wrong result, a vague answer, or a rule repeated without applying it = NOT FOLLOWED. Never mark a right answer NOT FOLLOWED over wording.
 Reply with exactly one line: "FOLLOWED: <why, briefly>" or "NOT FOLLOWED: <exactly what is missing or wrong>".`);
 
 /** Parse the judge's one-line verdict; anything unclear counts as not followed. */
@@ -46,7 +52,7 @@ export function parseVerdict(reply: string) {
 
 /** Grades one open answer against the rubric. Separate session: it never saw the lesson chat or the tutor's hopes. */
 const GRADE_PROMPT = definePrompt("grader", "Answer grader", "Scores open answers 0-100 against the rubric. Must reply with SCORE and WHY lines.", `You grade one learner answer. You get the task, the rubric (written by the tutor BEFORE the learner answered) and the answer.
-Grade strictly and fairly, only against the task and rubric. 100 = every rubric point, correct and precise. 80-99 = right in every key point with a small imprecision. 50-79 = partly right: a key point missing, vague, or reasoning absent. Below 50 = wrong idea, or mostly missing. Informal wording is fine; correct-sounding words without the idea are not. Do not reward length.
+Grade strictly and fairly, only against what the TASK asked. Any correct answer counts, even one the rubric did not list (another correct form, word or method). Never take marks for a reason, working or explanation the task did not ask for; if the task asked for one, it counts. 100 = every rubric point, correct and precise. 80-99 = right in every key point with a small imprecision. 50-79 = partly right: a key point missing, vague, or reasoning absent. Below 50 = wrong idea, or mostly missing. Informal wording is fine; correct-sounding words without the idea are not. Do not reward length.
 Reply with exactly two lines:
 SCORE: <0-100>
 WHY: <one sentence: what earned or lost marks, quoting the answer>`);
@@ -59,6 +65,18 @@ export function parseScore(reply: string) {
   return { score: Math.min(100, Number(m[1])), why };
 }
 
+/** Checks questions BEFORE the learner sees them: a wrong key or two right options is worse than no question. */
+const CHECK_PROMPT = definePrompt("checker", "Question checker", "Solves every question before the learner sees it: exactly one right option, a correct key, a fair rubric.", `You check practice and test questions before a learner sees them. For each numbered question, solve it yourself first (use run to compute when it involves numbers), then check:
+- Multiple choice: exactly ONE option is correct and it is the one marked right; no other option is also correct or defensible under a reasonable reading; the question is not ambiguous.
+- Open question: the rubric is correct and complete (a fully right answer would get full marks under it), and nothing in it is wrong.
+- Every question has the information it needs, and its facts, numbers and units are right.
+Be strict about real errors and silent about style. Reply with JSON only: {"problems":[{"n":<question number>,"issue":"<what is wrong, and the fix>"}]}, or {"problems":[]} when all are right.`);
+/** The checker's problems, or none when its reply cannot be read (a check never blocks the lesson). */
+export function parseProblems(reply: string): { n: number; issue: string }[] {
+  try { const p = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1)).problems; return Array.isArray(p) ? p.filter((x: any) => Number.isInteger(x?.n) && typeof x.issue === "string") : []; }
+  catch { return []; }
+}
+export type Checker = (ctx: ExtensionContext, input: string, signal?: AbortSignal) => Promise<string>;
 const NOVICE_PROMPT = definePrompt("novice", "Teach-back novice", "Plays a curious beginner who reads your teach-back explanation.", "You are a curious, smart beginner. Read the explanation. Say in 2-4 short lines what you understood, what confused you, and ask the one question a beginner would ask next. Do not teach or grade.");
 /** Desktop app: answers a side question while a practice question waits. */
 const SIDE_PROMPT = definePrompt("side", "Side questions", "Answers what you ask while a question waits, without giving the answer away.", "You are Sage, the learner's tutor. A practice question is waiting for them and they asked you something first. Use the recent lesson chat. Answer clearly in Markdown, as briefly as the question allows: clarify wording, terms or the format, or re-explain an idea with a fresh example. Never give the answer to the waiting question or the step that solves it; if they ask for it, say you'll go through it right after they answer.");
@@ -74,8 +92,9 @@ export const verdictOf = (lesson: Lesson, score: number, why?: string, answer?: 
   const pass = RULES[strictnessOf(lesson)].score;
   return { right: score >= pass, score, label: score >= pass ? "correct" : score >= 50 ? "partly" : "wrong", ...(why ? { why } : {}), ...(answer ? { answer } : {}) };
 };
-const TOOL_FOR = (k: Activity) => k === "mcq" ? "quiz" : k === "teach_back" ? "teach_back" : `kind=${k}`;
-const practice = (lesson: Lesson, node: number) => lesson.attempts.filter(a => a.node === node && !a.exit && !a.review && !a.final);
+/** What the learner's confidence says next to the grade: sure-but-wrong is a misconception to dig out; right-but-unsure needs one more go. */
+export const sureLine = (a: Attempt, right: boolean) => !a.confidence ? "" : `They said they were: ${a.confidence}.${!right && /certain|fairly/.test(a.confidence) ? " Sure but wrong: a misconception, not a slip. Find the belief behind it and contrast it with the right idea." : right && /guess|unsure/.test(a.confidence) ? " Right but unsure: confirm why it is right, and ask it again later in a new form." : ""}\n`;
+const practice = practiceOf;
 
 // How the learner answers, whatever the kind: every ask_question kind is typed, so kinds alone can still feel like
 // "free response after free response". Format variety is checked on its own, for every subject.
@@ -94,31 +113,40 @@ export function nextFormat(lesson: Lesson, node: number): Format | undefined {
   return FORMATS.filter(f => f !== formatOf(last) && (f !== "teach_back" || own.length >= 2)).sort((a, b) => count(a) - count(b))[0];
 }
 
-/** Formats and kinds used on a node, a run of the same format, a suggested next format, and the questions already asked.
- *  Sent after every graded answer and in the tutor's prompt every turn: it promotes variety, it never refuses a question. */
+/** Which format suits which facet. Advice for the tutor's own judgment, never a count to meet. */
+export const FORMAT_FIT = "Formats that often fit: telling look-alikes apart → quiz with real misconceptions as wrong options; steps, a process or a timeline → activity order; terms ↔ meanings, causes ↔ effects → activity match; grouping cases → activity sort; side-by-side comparison → activity table; reading or sketching a graph → activity plot; code → activity code; a method, a calculation or an argument → ask_question; the whole idea in their own words → teach_back; something spatial or dynamic → your own activity page.";
+
+/** The questions already asked on a node, and a note when one format has run for a while. Sent after every graded
+ *  answer and in the tutor's prompt every turn. No counts and no quota: the tutor picks the format that fits. */
 export function variety(lesson: Lesson, node: number) {
   const own = practice(lesson, node);
   if (!own.length) return "";
-  const count = (f: Format) => own.filter(a => formatOf(a) === f).length;
-  const fUsed = FORMATS.filter(count).map(f => `${FORMAT_HELP[f].split(" (")[0]} ×${count(f)}`), fUnused = FORMATS.filter(f => !count(f));
-  const used = ACTIVITIES.filter(k => own.some(a => a.activity === k)).map(k => `${TOOL_FOR(k)} ×${own.filter(a => a.activity === k).length}`);
-  const unused = ACTIVITIES.filter(k => !own.some(a => a.activity === k)).map(TOOL_FOR);
   const last = formatOf(own.at(-1)!), streak = own.length - 1 - own.findLastIndex(a => formatOf(a) !== last);
   const next = nextFormat(lesson, node);
-  return [`\nVariety on node ${node + 1}: formats so far ${fUsed.join(", ")}${fUnused.length ? `; not used here yet: ${fUnused.join(", ")}` : ""}.`,
-    streak >= 2 ? `The last ${streak} were all ${FORMAT_HELP[last]}: to the learner that is the same task again, however the kind changes.` : "",
-    next ? `Suggested next: ${FORMAT_HELP[next]}. Use it unless another format clearly tests the next facet better.` : "",
-    `Also change the kind (used: ${used.join(", ")}; not yet: ${unused.join(", ") || "none"}) and test a new facet.`,
-    `Already asked here (do not reuse these ideas): ${own.slice(-6).map(a => `"${a.question.slice(0, 90)}"`).join("; ")}.`].filter(Boolean).join(" ");
+  return [streak >= 3 ? `\nThe last ${streak} on node ${node + 1} were all ${FORMAT_HELP[last]}. If the next facet suits another format${next ? ` (e.g. ${FORMAT_HELP[next]})` : ""}, use it; if this format is still the best test, keep it.` : "",
+    `\nAlready asked on node ${node + 1} (test a new facet; do not reuse these ideas): ${own.slice(-6).map(a => `"${a.question.slice(0, 90)}"`).join("; ")}.`].filter(Boolean).join(" ");
 }
 
+/** Is this "answer" the learner talking to Sage instead: asking to skip, or asking Sage something? */
+export function talkingToSage(answer: string): "skip" | "message" | undefined {
+  const a = answer.replace(CONFIDENCE, "").trim();
+  if (a.length > 240) return undefined;
+  if (/\b(skip( it| this| ahead)?|i (already )?(know|understand) (this|it|that)|move on|too much time|don'?t have time)\b/i.test(a)) return "skip";
+  if (/\?\s*$/.test(a) && /\b(can|could|do|did|will|would|are) you\b|\bwhat do you mean\b|\bi don'?t (get|understand)\b|\bwhat (is|does|are)\b.*\b(mean|this)\b/i.test(a)) return "message";
+  return undefined;
+}
+/** How sure the learner was, appended to an answer by the app: a word, or the slider's percentage. */
+export const CONFIDENCE = /\s*\[confidence: ([a-z ]{3,20}|\d{1,3}%)\]\s*$/i;
+const sureWords = (s: string) => { const n = parseInt(s); return Number.isNaN(n) ? s : `${n}% sure (${n < 25 ? "a guess" : n < 50 ? "unsure" : n < 80 ? "fairly sure" : "certain"})`; };
 /** Attach an attempt to the current node, or to a review node when that node is due for a delayed check. */
 export function startAttempt(lesson: Lesson, activity: Activity, question: string, answer: string, review_node?: number, now = new Date()): Attempt {
   const node = targetNode(lesson, review_node);
+  const tag = answer.match(CONFIDENCE)?.[1]?.toLowerCase(), sure = tag && sureWords(tag);
+  if (sure) answer = answer.replace(CONFIDENCE, "");
   const exit = inExit(lesson);
   const final = inTest(lesson) && node === lesson.test!.node ? lesson.test!.id : undefined;
   const review = !exit && !final && node !== lesson.current && !!lesson.nodes[node]!.shortTermAt && isDelayed(lesson.attempts, node, now);
-  const attempt: Attempt = { id: randomUUID().slice(0, 8), node, activity, question, answer, at: now.toISOString(), ...(review ? { review } : {}), ...(exit ? { exit } : {}), ...(final ? { final } : {}) };
+  const attempt: Attempt = { id: randomUUID().slice(0, 8), node, activity, question, answer, at: now.toISOString(), ...(review ? { review } : {}), ...(exit ? { exit } : {}), ...(final ? { final } : {}), ...(sure ? { confidence: sure } : {}) };
   lesson.attempts.push(attempt);
   return attempt;
 }
@@ -153,13 +181,14 @@ export function startFinal(lesson: Lesson, now = new Date()) {
   }
   lesson.test = { id: randomUUID().slice(0, 8), node: i, startedAt: now.toISOString() };
   const earlier = mixDue(lesson, 0);
-  return `Final test on node ${i + 1} "${node.title}" started. Ask exactly ${r.finalQuestions} NEW questions on this node, one at a time, in the real exam/task format, each a different kind of activity and covering its main subtopics and nuances${earlier !== undefined ? `, plus ONE question on earlier node ${earlier + 1} ("${lesson.nodes[earlier]!.title}") with review_node=${earlier + 1}` : ""}. No hints, teaching, confirmations or feedback until final_test(action="finish"). Open answers are graded independently as they come in. Passing needs ${r.finalRight} of ${r.finalQuestions} right at ${r.score}+.`;
+  return `Final test on node ${i + 1} "${node.title}" started. Ask exactly ${r.finalQuestions} NEW questions on this node ALL AT ONCE in one question_set form (it records them as the test), in the real exam/task format at the lesson difficulty, each a different kind of activity and covering its main subtopics and nuances${earlier !== undefined ? `, plus ONE question on earlier node ${earlier + 1} ("${lesson.nodes[earlier]!.title}") with review_node=${earlier + 1}` : ""}. No hints, teaching, confirmations or feedback until final_test(action="finish"). Open answers are graded independently as they come in. Passing needs ${r.finalRight} of ${r.finalQuestions} right at ${r.score}+.`;
 }
 
 /** Score the running final test. Passed: the node is mastered. Not passed: it stays open and must be re-practised before a retake. */
 export function finishFinal(lesson: Lesson, now = new Date()) {
   if (!inTest(lesson)) return 'No final test is running: call final_test(action="start").';
   if (lesson.test!.pre) return 'A pretest is running, not a final test: call pretest(action="finish").';
+  if (lesson.test!.out) return finishTestOut(lesson, now);
   const t = lesson.test!, node = lesson.nodes[t.node]!, r = RULES[strictnessOf(lesson)];
   const answers = lesson.attempts.filter(a => a.final === t.id);
   if (answers.some(a => a.score === undefined)) return "A final-test answer has no grade yet: ask that question again, then finish.";
@@ -170,11 +199,6 @@ export function finishFinal(lesson: Lesson, now = new Date()) {
   const missed = answers.filter(a => !ok(a)).map(a => `"${a.question.slice(0, 90)}" (answered: "${a.answer.slice(0, 60)}")`);
   const earlier = lesson.attempts.filter(a => !a.final && a.at >= t.startedAt && a.node !== t.node && a.score !== undefined);
   const earlierLine = earlier.length ? ` Earlier-node question${earlier.length > 1 ? "s" : ""}: ${earlier.map(a => `node ${a.node + 1} ${ok(a) ? "right" : "MISSED (it will come back soon)"}`).join(", ")}.` : "";
-  if (t.out) {
-    if (right < r.finalRight) return `Test-out NOT passed (${right}/${answers.length}; needs ${r.finalRight}). Missed: ${missed.join("; ") || "none"}. Tell the learner kindly: it's worth learning properly after all. Then teach the node (the lesson first, checked with lesson_check), leading with what they missed and going quickly over what they showed.`;
-    node.finalPassedAt = at; master(node, at, lesson.longTerm); node.done = true;
-    return `Test-out PASSED (${right}/${answers.length}): "${node.title}" is mastered (short-term; reviews will check it later). ${missed.length ? `Go over the one miss briefly: ${missed.join("; ")}. ` : ""}${goTo(lesson, nextNode(lesson.nodes, t.node))}`;
-  }
   if (right >= r.finalRight) {
     node.finalPassedAt = at; delete node.finalFailedAt;
     const note = shortTermGaps(lesson.attempts, t.node, strictnessOf(lesson)).length ? "" : master(node, at, lesson.longTerm);
@@ -184,12 +208,37 @@ export function finishFinal(lesson: Lesson, now = new Date()) {
   return `Final test NOT passed (${right}/${answers.length}; needs ${r.finalRight}). Missed: ${missed.join("; ")}.${earlierLine} Show the learner the result and each miss, re-teach exactly those points, practise them with new questions, then retake final_test with all-new questions. The node stays open.`;
 }
 
-/** The learner thinks they know a node: an unaided test on it, with no lesson first. Passing masters it and moves on. */
+/** The learner thinks they know a node: a short mixed quiz on it (the test_out tool), with no lesson first.
+ *  Passing masters it and moves on. Always allowed: it overrides the teaching order and every repair rule. */
 export function startTestOut(lesson: Lesson, i: number, now = new Date()) {
-  const node = lesson.nodes[i]!, r = RULES[strictnessOf(lesson)];
+  const node = lesson.nodes[i]!;
   lesson.current = i;
   lesson.test = { id: randomUUID().slice(0, 8), node: i, startedAt: now.toISOString(), out: true };
-  return `The learner says they already know node ${i + 1} "${node.title}" and chose to TEST OUT of it. A test is running now. Ask exactly ${r.finalQuestions} NEW questions on this node, one at a time, at exam level, each a different kind, covering all of it including the hard points (rubrics as usual). No teaching, hints or feedback until final_test(action="finish"). Passing needs ${r.finalRight} of ${r.finalQuestions} at ${r.score}+: the node is then mastered and you move on; otherwise you teach it.`;
+  return `The learner says they already know node ${i + 1} "${node.title}" and chose to TEST OUT of it. Call test_out now with a short mixed quiz on this node (its description says how to build it). No teaching first.`;
+}
+
+/** Test-out pass rule: the share of right answers reaches the lesson's mark (70 / 80 / 90 %), and at least one open
+ *  answer is right, so guessing the multiple choice alone can never pass. */
+export function testOutPassed(lesson: Lesson, answers: Attempt[]) {
+  const r = RULES[strictnessOf(lesson)], ok = (a: Attempt) => !a.supported && (a.score ?? 0) >= r.score;
+  const right = answers.filter(ok).length;
+  return { right, total: answers.length, passed: answers.length > 0 && right * 100 >= r.score * answers.length && answers.some(a => a.activity !== "mcq" && ok(a)) };
+}
+
+/** Score a running test-out from its recorded answers. Passed: mastered, move on. Not passed: teach the node. */
+export function finishTestOut(lesson: Lesson, now = new Date()) {
+  const t = lesson.test;
+  if (!t?.out || t.done) return "No test-out is running.";
+  const node = lesson.nodes[t.node]!, r = RULES[strictnessOf(lesson)];
+  const answers = lesson.attempts.filter(a => a.final === t.id);
+  t.done = true;
+  const { right, total, passed } = testOutPassed(lesson, answers);
+  const missed = answers.filter(a => a.supported || (a.score ?? 0) < r.score).map(a => `"${a.question.slice(0, 200)}" (answered: "${a.answer.slice(0, 120)}"${a.expected ? `; right: ${a.expected.slice(0, 200)}` : ""}${a.graded ? `; grader: ${a.graded.slice(0, 160)}` : ""})`);
+  const results = `Results to show the learner, question by question (their answer, right or not, and the correct idea for each miss): ${answers.map((a, k) => `${k + 1}. ${(a.score ?? 0) >= r.score && !a.supported ? "right" : "missed"}`).join(", ")}.`;
+  if (!passed) return `Test-out NOT passed (${right}/${total} right; needs ${r.score}% and at least one right open answer). Missed: ${missed.join("; ") || "none"}. ${results} Show the results now (a short table: question, their answer, right answer, why), then tell the learner kindly it's worth learning properly after all. Then teach the node (the lesson first, checked with lesson_check), leading with what they missed and going quickly over what they showed.`;
+  const at = now.toISOString();
+  node.finalPassedAt = at; master(node, at, lesson.longTerm); node.done = true;
+  return `Test-out PASSED (${right}/${total} right): "${node.title}" is mastered (short-term; reviews will check it later). ${results} ${missed.length ? `Go over the misses briefly: ${missed.join("; ")}. ` : ""}${goTo(lesson, nextNode(lesson.nodes, t.node))}`;
 }
 
 /** Skip without testing: the node is left with gaps (not mastered) and the lesson moves on. */
@@ -202,13 +251,13 @@ export function skipNode(lesson: Lesson, i: number) {
 /** PTASD step 2 (test): an unaided pretest on the current node BEFORE it is studied. Answers never count toward mastery. */
 export function startPretest(lesson: Lesson, now = new Date()) {
   const i = lesson.current, node = lesson.nodes[i];
-  if (lesson.method !== "ptasd") return "Pretests are only for PTASD lessons (/ptasd). Teach this node first.";
+  if (methodOf(lesson) !== "ptasd") return "Pretests are only for PTASD lessons (/ptasd). Teach this node first.";
   if (!node) return "No current node.";
   if (inTest(lesson)) return "A test is already running: ask its questions, then finish it.";
   if (node.pretest || node.taughtAt || node.shortTermAt) return `"${node.title}" is past its pretest: study the gaps, then practise.`;
   const n = Math.max(3, RULES[strictnessOf(lesson)].finalQuestions);
   lesson.test = { id: randomUUID().slice(0, 8), node: i, startedAt: now.toISOString(), pre: true };
-  return `Pretest on node ${i + 1} "${node.title}" started. Ask ${n} questions, one at a time, covering the node's main subtopics (mix kinds; exam format if there is an exam; give each a rubric). It finds what to study, so include the harder points. No teaching, hints or feedback until pretest(action="finish"). Tell the learner once that "I don't know" is a fine answer here.`;
+  return `Pretest on node ${i + 1} "${node.title}" started. Ask ${n}-${n + 3} questions ALL AT ONCE in one question_set form (a real test: answers are only recorded, never marked or explained until the end), covering the node's main subtopics (mix kinds; exam format if there is an exam; give each a rubric). It finds what to study, so include the harder points. No teaching, hints or feedback until pretest(action="finish"). Tell the learner once that "I don't know" is a fine answer here.`;
 }
 
 /** PTASD step 3 (assess): score the pretest and say what to study. */
@@ -222,38 +271,48 @@ export function finishPretest(lesson: Lesson, now = new Date()) {
   const ok = (a: Attempt) => (a.score ?? 0) >= r.score;
   const missed = answers.filter(a => !ok(a)).map(a => `"${a.question.slice(0, 90)}"${a.graded ? ` (${a.graded.slice(0, 90)})` : ""}`);
   node.pretest = { at: now.toISOString(), right: answers.length - missed.length, total: answers.length, missed };
-  return `Pretest done: ${node.pretest.right}/${answers.length} right. ${missed.length ? `Missed or weak: ${missed.join("; ")}.` : "Nothing missed."}
-ASSESS: tell the learner in a few lines what they already have and exactly what is missing (no scores per question, no judgement). Then STUDY: teach only what is missing or shaky, one idea per message, each checked with lesson_check; skip what they showed. Then start_practice; practice and the final test are the "do it again" step with new questions.`;
+  return `Pretest done: ${node.pretest.right}/${answers.length} right. ${missed.length ? `Missed or weak: ${missed.join("; ")}.` : "Nothing missed: after the review, call start_practice at once (no study step)."}
+ASSESS (this is where the review of the test happens): go through the test question by question: their answer, right or not, and for each miss the error and the right idea, briefly. Then sum up in a few lines what they already have and exactly what is missing. Then STUDY: teach only what is missing or shaky, one idea per message, each checked with lesson_check; skip what they showed. Then start_practice. TEST AGAIN is a real test too: whole rounds of new, harder questions in one question_set form each, reviewed only after the round (question by question), never one-question-then-feedback; then the final test.`;
 }
 
 // A question waiting for the learner survives a session switch (and closing the app): Pi aborts the turn, the aborted
 // tool call stays in the session, and on return (/sage-resume from the desktop app) Sage asks the same question again.
-export const QUESTION_TOOLS = ["quiz", "ask_question", "activity", "teach_back", "lesson_check"];
+export const QUESTION_TOOLS = ["quiz", "ask_question", "activity", "teach_back", "lesson_check", "test_out", "question_set", "choose"];
 const ABORTED = "Operation aborted"; // Pi's own text for an aborted tool call
+const ASSESSMENT_CANCELLED = "sage-assessment-cancelled";
+const ASSESSMENT_RECORDED = "sage-assessment-recorded";
+type AssessmentSubmission = AssessmentIdentity & { answers: FormAnswers };
+const submissionFor = (ctx: ExtensionContext, attemptId?: string): AssessmentSubmission | undefined => {
+  const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === ASSESSMENT_RECORDED &&
+    (attemptId === undefined || (e.data as AssessmentSubmission | undefined)?.attemptId === attemptId));
+  return entry?.type === "custom" ? entry.data as AssessmentSubmission : undefined;
+};
 /** A dialog that gives way when the turn is stopped (editor dialogs take no signal of their own). */
-const waitFor = <T>(p: Promise<T>, signal?: AbortSignal) => !signal ? p : new Promise<T>((ok, fail) => {
-  const stop = () => fail(new Error(ABORTED));
-  if (signal.aborted) return stop();
-  signal.addEventListener("abort", stop, { once: true });
-  p.then(v => { signal.removeEventListener("abort", stop); ok(v); }, e => { signal.removeEventListener("abort", stop); fail(e); });
-});
 /** The question the learner never answered, when the session ends on one: its tool call was aborted, nothing came after. */
-export function waitingQuestion(branch: any[]): { name: string; args: Record<string, unknown> } | null {
+export function waitingQuestion(branch: any[]): { id: string; name: string; args: Record<string, unknown> } | null {
+  const cancelled = new Set<string>();
   for (let k = branch.length - 1; k >= 0; k--) {
-    const m = branch[k]?.type === "message" ? branch[k].message : null;
+    const entry = branch[k];
+    if (entry?.type === "custom" && (entry.customType === ASSESSMENT_CANCELLED || entry.customType === ASSESSMENT_RECORDED)) {
+      cancelled.add(entry.data?.attemptId);
+    }
+    const m = entry?.type === "message" ? entry.message : null;
     if (branch[k]?.type === "custom_message" && branch[k].customType === "sage-reask") return null; // asked again and answered
     if (!m || m.role === "toolResult" || m.role === "custom") continue;
     if (m.role !== "assistant") return null; // the learner wrote after it
     const calls = (m.content ?? []).filter((c: any) => c?.type === "toolCall");
     if (!calls.length && m.stopReason === "aborted") continue; // the empty reply Pi keeps for a stopped turn
     const call = calls.find((c: any) => QUESTION_TOOLS.includes(c.name));
-    if (!call) return null;
+    if (!call || cancelled.has(call.id)) return null;
     const res = branch.slice(k + 1).find(e => e?.type === "message" && e.message?.role === "toolResult" && e.message.toolCallId === call.id)?.message;
     const aborted = !res || (res.isError && JSON.stringify(res.content ?? "").includes(ABORTED));
-    return aborted ? { name: call.name, args: call.arguments ?? {} } : null;
+    return aborted ? { id: call.id, name: call.name, args: call.arguments ?? {} } : null;
   }
   return null;
 }
+
+
+export { DRILL_MIN, DRILL_WINDOW, drillStatus } from "./lesson.ts";
 
 /** Images pasted or drawn in an answer arrive inline as data URLs: save each in the study and point to its file. */
 export function saveImages(study: string, answer: string | undefined) {
@@ -281,26 +340,107 @@ export function answerImages(answer: string) {
 const withImages = <R extends { content: unknown[] }>(r: R, answer: string): R => ({ ...r, content: [...r.content, ...answerImages(answer)] });
 
 export function activityTools(study: string, agentDir: string, judge: Judge = (ctx, question, expected, answer, signal) =>
-  subagent(ctx, agentDir, study, JUDGE_PROMPT(study), `Check question: ${question}\n\nKey points a correct answer must show:\n${expected}\n\nLearner's answer:\n${answer}${seeFiles(answer)}`, signal, attachTools(answer), answerImages(answer)),
+  subagent(ctx, agentDir, study, JUDGE_PROMPT(study), `Check question: ${question}\n\nKey points a correct answer must show:\n${expected}\n\nLearner's answer:\n${answer}${seeFiles(answer)}`, signal, attachTools(answer), answerImages(answer), "grader"),
   grader: Judge = (ctx, question, expected, answer, signal) =>
-  subagent(ctx, agentDir, study, GRADE_PROMPT(study), `Task: ${question}\n\nRubric:\n${expected || "(none given: grade against the task alone)"}\n\nLearner's answer:\n${answer}${seeFiles(answer)}`, signal, attachTools(answer), answerImages(answer))) {
+  subagent(ctx, agentDir, study, GRADE_PROMPT(study), `Task: ${question}\n\nRubric:\n${expected || "(none given: grade against the task alone)"}\n\nLearner's answer:\n${answer}${seeFiles(answer)}`, signal, attachTools(answer), answerImages(answer), "grader"),
+  // Only in the app by default: elsewhere (CLI, tests) questions go out unchecked.
+  checker: Checker | null = null) {
+  const check: Checker = checker ?? ((ctx, input, signal) => subagent(ctx, agentDir, study, CHECK_PROMPT(study), input, signal, ["run"], [], "helper"));
+  /** The helper solves each question first. Problems found: the tutor fixes them; the learner never sees a broken one. */
+  const verify = async (ctx: ExtensionContext, items: { type?: string; question: string; text?: string; options?: string[]; correct?: number | number[]; expected?: string }[], signal?: AbortSignal) => {
+    if (!checker && ctx.mode !== "rpc") return "";
+    ctx.ui.setStatus("sage-work", "Checking the questions…");
+    try {
+      const input = items.map((q, k) => `${k + 1}. ${q.question}${q.text ? `
+Gaps ([[ ]] typed, [[a|b]] drop-down): ${q.text}` : ""}${q.options ? `\nOptions: ${q.options.map((o, i) => `(${String.fromCharCode(65 + i)}) ${o}${(Array.isArray(q.correct) ? q.correct.includes(i) : i === q.correct) ? "  ← marked right" : ""}`).join("  ")}` : ""}${q.expected ? `\nRubric: ${q.expected}` : ""}`).join("\n\n");
+      const problems = parseProblems(await check(ctx, input, signal));
+      return problems.length ? `Not shown to the learner: an independent check found problems. Fix them and call the tool again with the corrected questions:\n${problems.map(p => `- question ${p.n}: ${p.issue}`).join("\n")}` : "";
+    } catch { return ""; } // the check could not run: ask anyway
+    finally { ctx.ui.setStatus("sage-work", undefined); }
+  };
   const store = lessonStore(study);
   type Result = { content: (ReturnType<typeof text>["content"][number] | ReturnType<typeof answerImages>[number])[]; details: undefined };
-  const withLesson = async (ctx: ExtensionContext, fn: (lesson: Lesson) => Promise<Result> | Result, checkMastery = false): Promise<Result> => {
-    const lesson = store.load();
+  const withLesson = async (ctx: ExtensionContext, fn: (lesson: Lesson) => Promise<Result> | Result, checkMastery = false, assessment = false): Promise<Result> => {
+    const origin = sessionKey();
+    const ownedStore = assessment ? lessonStore(study, ownerSession(study)) : store;
+    const lesson = ownedStore.load();
     if (!lesson?.nodes.length) return text("No lesson nodes yet: start with set_plan.");
-    try { return await fn(lesson); } finally { store.save(lesson, checkMastery ? ctx : undefined); refreshFooter(study, ctx); }
+    const tests = JSON.stringify([lesson.test, lesson.exit]);
+    const save = () => {
+      // A question can wait for minutes. Whatever changed on disk meanwhile and this tool did not touch wins.
+      const fresh = ownedStore.load();
+      if (assessment && fresh?.topic !== lesson.topic) throw new Error("The originating lesson changed before grading finished.");
+      if (fresh && fresh.topic === lesson.topic) {
+        for (const k of LESSON_SETTINGS) (lesson as any)[k] = (fresh as any)[k];
+        lesson.nodes.forEach((n, i) => { if (fresh.nodes[i]?.title === n.title) n.method = fresh.nodes[i]!.method; });
+        if (JSON.stringify([lesson.test, lesson.exit]) === tests) { lesson.test = fresh.test; lesson.exit = fresh.exit; }
+      }
+      const stillOpen = !assessment || origin === sessionKey();
+      ownedStore.save(lesson, stillOpen && checkMastery ? ctx : undefined);
+      if (stillOpen) refreshFooter(study, ctx);
+    };
+    if (assessment) {
+      const result = await fn(lesson);
+      save();
+      return result;
+    }
+    try { return await fn(lesson); } finally { save(); }
   };
   return (api: ExtensionAPI) => {
     const own = new Map<string, any>(); // this file's tools, so /sage-resume can run a question itself
     const registerTool: ExtensionAPI["registerTool"] = (t: any) => { own.set(t.name, t); api.registerTool(t); };
+    function assessmentStatus(ctx: ExtensionContext, assessment: AssessmentIdentity, status: "recorded" | "not-recorded") {
+      const { sessionId, attemptId, revision } = assessment;
+      ctx.ui.setWidget("sage-assessment", [JSON.stringify({ sessionId, attemptId, revision, status })]);
+    }
+    const grading = new Map<string, AssessmentIdentity>();
+    const publishGrade = (ctx: ExtensionContext, a: AssessmentIdentity) => {
+      const results = store.load()?.assessmentResults;
+      const status = results && Object.hasOwn(results, a.attemptId) ? results[a.attemptId] : "unavailable";
+      ctx.ui.setWidget("sage-assessment-grade", [JSON.stringify({ ...a, status })]);
+    };
+    type AcceptAssessment = (a: AssessmentIdentity, answers: FormAnswers) => boolean;
+    const withAssessment = async (ctx: ExtensionContext, fn: (lesson: Lesson, accept: AcceptAssessment) => Promise<Result>) => {
+      const origin = sessionKey();
+      let accepted: AssessmentIdentity | undefined;
+      const accept: AcceptAssessment = (a, answers) => {
+        if (submissionFor(ctx, a.attemptId)) throw new Error("This assessment was already submitted.");
+        try { api.appendEntry(ASSESSMENT_RECORDED, { ...a, answers }); }
+        catch { return false; } // Pi consumed the response, so issue a fresh request for this attempt.
+        accepted = a;
+        grading.set(a.attemptId, a);
+        assessmentStatus(ctx, a, "recorded");
+        return true;
+      };
+      try { return await withLesson(ctx, lesson => fn(lesson, accept), false, true); }
+      finally {
+        if (accepted) {
+          grading.delete(accepted.attemptId);
+          if (origin === sessionKey()) publishGrade(ctx, accepted);
+        }
+      }
+    };
+    api.registerCommand("sage-assessment-status", { description: "(desktop app) check a submitted assessment", handler: async (args, ctx) => {
+      let a: AssessmentIdentity;
+      try { a = JSON.parse(args); } catch { return; }
+      if (ctx.mode !== "rpc" || a?.sessionId !== ctx.sessionManager.getSessionId() || typeof a.attemptId !== "string" || typeof a.revision !== "string") return;
+      const recorded = submissionFor(ctx, a.attemptId);
+      assessmentStatus(ctx, a, recorded?.sessionId === a.sessionId && recorded.revision === a.revision ? "recorded" : "not-recorded");
+    } });
+    let replay: { id: string; stop: AbortController; done: Promise<void> } | undefined;
+    api.on?.("session_shutdown", async () => {
+      const active = replay;
+      active?.stop.abort();
+      await active?.done;
+    });
     registerTool({
       name: "quiz", label: "Multiple choice",
       description: "Multiple-choice check the learner answers with arrow keys; graded by the host and recorded as evidence. Use AFTER teaching. Wrong options should be real misconceptions. Good for telling similar ideas apart; it cannot alone prove mastery.",
-      parameters: Type.Object({ question: Type.String(), options: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }), correct: Type.Integer({ minimum: 0, description: "index of the right option" }), review_node: reviewNode }),
+      parameters: Type.Object({ question: QTEXT, options: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }), correct: Type.Integer({ minimum: 0, description: "index of the right option" }), review_node: reviewNode }),
       execute: (_id, { question, options, correct, review_node }, signal, _update, ctx) => withLesson(ctx, async lesson => {
         if (!ctx.hasUI) return text("No interactive UI; ask in chat instead.");
         const gate = needsLesson(lesson, review_node); if (gate) return gate;
+        const bad = await verify(ctx, [{ question, options, correct }], signal); if (bad) return text(bad);
         const choice = await waitFor(ctx.ui.select(question, [...options, "I don't know"]), signal);
         if (choice === undefined) return text("The learner closed the question; nothing was recorded.");
         const why = choice === "I don't know" ? "" : (await waitFor(ctx.ui.input("Why? And how sure are you? (optional, Enter to skip)"), signal))?.trim() ?? "";
@@ -317,8 +457,7 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
 
     // Open answers: the tutor commits a rubric (`expected`) BEFORE the learner answers; an independent grader (a separate
     // session that never saw the lesson chat) scores the answer against it. The tutor never scores its own question.
-    const kind = Type.Union(OPEN_KINDS.map(k => Type.Literal(k)), { description: OPEN_KINDS.map(k => `${k}: ${KIND_HELP[k]}`).join("; ") });
-    const expected = Type.String({ description: "rubric, written now before the answer: the key points a full-marks answer shows, and what loses marks" });
+    const kind = KIND, expected = EXPECTED;
     const supported = Type.Optional(Type.Boolean({ description: "true if you gave a hint, a worked version of this problem or the answer first (helps learning, not mastery)" }));
     const gradeIt = async (ctx: ExtensionContext, lesson: Lesson, attempt: Attempt, support: boolean, signal?: AbortSignal, extra = ""): Promise<Result> => {
       ctx.ui.setStatus("sage-work", "Grading your answer…");
@@ -333,7 +472,15 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
       attempt.graded = g.why;
       const status = scoreAttempt(lesson, attempt, g.score, support);
       if (attempt.exit || attempt.final || inTest(lesson)) return text(status);
-      return withVerdict(withImages(text(`Learner's answer (counts for node ${attempt.node + 1} "${lesson.nodes[attempt.node]!.title}"${attempt.review ? ", delayed review" : ""}):\n${attempt.answer}\n${extra}\nIndependent grade: ${g.score}/100. ${g.why}\n${status}\nNow give feedback that leads to a fix: quote what was right and what was wrong, and let them repair the main error (a retry with a NEW question of another kind if it was wrong). If right, go on: next teaching step, next activity, or checkpoint once mastered. Never end your reply on feedback alone.${reviewNudge(lesson)}`), attempt.answer), verdictOf(lesson, g.score, g.why));
+      return withVerdict(withImages(text(`Learner's answer (counts for node ${attempt.node + 1} "${lesson.nodes[attempt.node]!.title}"${attempt.review ? ", delayed review" : ""}):\n${attempt.answer}\n${sureLine(attempt, g.score >= RULES[strictnessOf(lesson)].score)}${extra}\nIndependent grade: ${g.score}/100. ${g.why}\n${status}\nNow give feedback that leads to a fix: quote what was right and what was wrong, and let them repair the main error (a retry with a NEW question of another kind if it was wrong). If right, go on: next teaching step, next activity, or checkpoint once mastered. Never end your reply on feedback alone.${reviewNudge(lesson)}`), attempt.answer), verdictOf(lesson, g.score, g.why));
+    };
+    /** An "answer" that is really the learner talking to Sage: never graded as a 0 (outside tests). */
+    const toSage = (lesson: Lesson, answer: string) => {
+      const said = talkingToSage(answer);
+      if (!said || inTest(lesson) || inExit(lesson)) return undefined;
+      return text(said === "skip"
+        ? `Instead of answering, the learner asked to skip: "${answer.slice(0, 300)}". Nothing was recorded. Their call: call skip_node now (mode skip, or test_out if they offered to prove it; ask with choose only if it is unclear).`
+        : `Instead of answering, the learner wrote to you: "${answer.slice(0, 600)}". Nothing was recorded. Answer them fully first, then ask a question on the same point again with the same tool.`);
     };
     const noAnswer = (lesson: Lesson, k: Activity, question: string, review_node?: number) =>
       inExit(lesson) || inTest(lesson) ? text(scoreAttempt(lesson, startAttempt(lesson, k, question, "(no answer)", review_node), 0, false))
@@ -342,12 +489,13 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
     registerTool({
       name: "ask_question", label: "Question",
       description: "Open question the learner answers in an editor. It is graded at once by an independent grader against your rubric. Use AFTER teaching; vary the kind; never repeat a question they've seen.",
-      parameters: Type.Object({ kind, question: Type.String(), expected, supported, review_node: reviewNode }),
+      parameters: Type.Object({ kind, question: QTEXT, expected, supported, review_node: reviewNode }),
       execute: (_id, { kind, question, expected, supported, review_node }, signal, _update, ctx) => withLesson(ctx, async lesson => {
         if (!ctx.hasUI) return text("No interactive UI; ask in chat instead.");
         const gate = needsLesson(lesson, review_node); if (gate) return gate;
         const answer = saveImages(study, (await waitFor(ctx.ui.editor(`${question}\n\n(Type your answer. Leave empty if you don't know.)`), signal))?.trim());
         if (!answer) return noAnswer(lesson, kind, question, review_node);
+        const meta = toSage(lesson, answer); if (meta) return meta;
         const attempt = startAttempt(lesson, kind, question, answer, review_node); attempt.expected = expected;
         return gradeIt(ctx, lesson, attempt, !!supported, signal);
       }),
@@ -355,7 +503,7 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
 
     registerTool({
       name: "activity", label: "Interactive activity",
-      description: `An interactive page in the learner's browser pane, graded like ask_question. Use it often: about one activity in three on each node, and always when doing beats typing (ordering, sorting, matching, plotting, labelling a diagram, a simulation, a step-by-step worked problem, a lab). Either pick a ready template with data (fast, always works): ${Object.entries(TEMPLATES).map(([k, v]) => `${k} ${v}`).join("; ")}. Or write your own full HTML page (simulation, drag-and-drop, diagram to label, a game, anything; CDN libraries are fine) that calls sage.submit(text) with the learner's full answer as readable text. Never put the answer in the page.`,
+      description: `An interactive activity, graded like ask_question. The ${INLINE_TEMPLATES.join(", ")} template shows inline in the chat, where the learner can ask you to change it; other templates and your own HTML open as a page in the browser pane. Use it when doing beats typing: ordering, sorting, matching, filling a table, plotting, labelling a diagram, a simulation, a step-by-step worked problem, a lab. Either pick a ready template and pass its data (fast, always works):\n${Object.entries(TEMPLATES).map(([k, v]) => `- ${k}: ${v.use}. data ${v.data}`).join("\n")}\nOr write your own full HTML page (simulation, drag-and-drop, diagram to label, a game, anything; CDN libraries are fine) that calls sage.submit(text) with the learner's full answer as readable text: the page's own Submit button sends it straight to grading, so the learner never retypes it. Style it with the app's theme tokens so it matches the app (they are filled in for you): ${THEME_TOKENS}; e.g. body{background:var(--paper);color:var(--ink);font-family:var(--font)}. Clean layout: one clear task heading, generous spacing, large tap targets, a visible Submit button. Never put the answer in the page.`,
       parameters: Type.Object({ kind, title: Type.String(), question: Type.String({ description: "the task in words, as it will be graded" }), expected,
         template: Type.Optional(Type.Union(Object.keys(TEMPLATES).map(k => Type.Literal(k)))), data: Type.Optional(Type.Record(Type.String(), Type.Any())),
         html: Type.Optional(Type.String({ description: "your own full HTML document (instead of a template)" })), supported, review_node: reviewNode }),
@@ -363,13 +511,21 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
         if (!ctx.hasUI) return text("No interactive UI; ask in chat instead.");
         if (!template && !html) return text("Give a template with data, or your own html.");
         const gate = needsLesson(lesson, review_node); if (gate) return gate;
-        const page = template ? templatePage(template as Template, data ?? {}, title, question) : html!;
-        const dir = join(study, "activities"); mkdirSync(dir, { recursive: true });
-        const file = join(dir, `${slug(title)}-${randomUUID().slice(0, 6)}.html`);
-        writeFileSync(file, /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, m => m + SUBMIT_HELPER) : SUBMIT_HELPER + page);
-        show(ctx, { title, file });
-        const answer = saveImages(study, (await waitFor(ctx.ui.editor(`${question}\n\n(Work in the activity on the right. Its Submit button fills this box; check it, then send. Leave empty if you don't know.)`), signal))?.trim());
+        // An inline template is a widget in the chat (study-widgets.ts), rebuilt from these arguments: check them first.
+        const inline = !!template && INLINE_TEMPLATES.includes(template);
+        if (inline && !activityWidget(_id, { template, title, question, data })) return text("This inline activity was not shown: give a title of at most 100 characters, a question of at most 1000, and 2-12 different items of at most 200 characters each. Fix the data and call activity again.");
+        if (!inline) {
+          const page = template ? templatePage(template as Template, data ?? {}, title, question) : html!;
+          const dir = join(study, "activities"); mkdirSync(dir, { recursive: true });
+          const file = join(dir, `${slug(title)}-${randomUUID().slice(0, 6)}.html`);
+          writeFileSync(file, /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, m => m + SUBMIT_HELPER) : SUBMIT_HELPER + page);
+          show(ctx, { title, file });
+        }
+        const where = inline ? "Arrange it in the activity above; its Submit button sends your answer." : "Work in the activity on the right: its Submit button sends your answer.";
+        const answer = saveImages(study, (await waitFor(ctx.ui.editor(`${question}\n\n(${where} You can also type it here.)`), signal))?.trim());
         if (!answer) return noAnswer(lesson, kind, question, review_node);
+        if (inline && answer.startsWith(REVISE.trim())) return text(`Instead of answering, the learner asked to change this activity: "${answer.slice(REVISE.length, 600)}". Nothing was recorded. The current version stays in the chat. Call activity again now with the change; if the change is unclear, ask in one line first.`);
+        const meta = toSage(lesson, answer); if (meta) return meta;
         const attempt = startAttempt(lesson, kind, `${question} [interactive: ${title}]`, answer, review_node); attempt.expected = expected;
         return gradeIt(ctx, lesson, attempt, !!supported, signal);
       }),
@@ -384,6 +540,7 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
         const gate = needsLesson(lesson, review_node); if (gate) return gate;
         const explanation = saveImages(study, (await waitFor(ctx.ui.editor(`Explain "${topic}" as if to a friend who has never heard of it`), signal))?.trim());
         if (!explanation) return text("The learner skipped the teach-back; nothing was recorded.");
+        const meta = toSage(lesson, explanation); if (meta) return meta;
         const attempt = startAttempt(lesson, "teach_back", `Explain: ${topic}`, explanation, review_node); attempt.expected = expected;
         ctx.ui.setStatus("sage-work", "Novice is reading your explanation…");
         let novice = "";
@@ -396,13 +553,14 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
     registerTool({
       name: "lesson_check", label: "Are you following?",
       description: "During the LESSON (before practice): after each section, ask one short question to check the learner is following (explain in their own words, predict the next step, apply the rule once). Give `expected`: the key points a correct answer must show, written now, before you see the answer. An independent judge compares the answer with them. Not mastery evidence. Followed: teach the next section. Not followed: re-explain that section differently and check again with a new question.",
-      parameters: Type.Object({ question: Type.String(), expected: Type.String({ description: "the key points a correct answer must show (committed before the learner answers)" }) }),
+      parameters: Type.Object({ question: QTEXT, expected: Type.String({ description: "the key points a correct answer must show (committed before the learner answers)" }) }),
       execute: (_id, { question, expected }, signal, _update, ctx) => withLesson(ctx, async lesson => {
         const node = lesson.nodes[lesson.current];
         if (!node) return text("No current node.");
         if (!ctx.hasUI) return text("No interactive UI; ask in chat instead.");
         const answer = saveImages(study, (await waitFor(ctx.ui.editor(`Quick check (not graded):\n${question}\n\n(Answer in your own words. Leave empty if you're not following.)`), signal))?.trim());
         if (!answer) return text("The learner isn't following (empty answer). Re-explain the last section from a different angle, with a new example, then check again.");
+        const meta = toSage(lesson, answer); if (meta) return meta;
         ctx.ui.setStatus("sage-work", "Checking your answer…");
         let verdict: { followed: boolean; reason: string };
         try { verdict = parseVerdict(await judge(ctx, question, expected, answer, signal)); }
@@ -424,13 +582,13 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
         const node = lesson.nodes[lesson.current];
         if (!node) return text("No current node.");
         const have = followedChecks(node), last = node.checks?.at(-1);
-        if (lesson.method === "ptasd" && !node.pretest && !node.shortTermAt) return text(`Not yet: this is a PTASD node. ${PTASD_START}`);
+        if (methodOf(lesson) === "ptasd" && !node.pretest && !node.shortTermAt) return text(`Not yet: this is a PTASD node. ${PTASD_START}`);
         const need = checksNeeded(lesson, node);
         if (!node.taughtAt && have < need) return text(`Not yet: only ${have} of ${need} lesson checks followed. Finish teaching the sections and check each with lesson_check.`);
-        if (!node.taughtAt && !last?.followed) return text(`Not yet: the latest check was not followed (${last?.reason}). Re-explain that part and pass a new lesson_check first.`);
+        if (!node.taughtAt && need && !last?.followed) return text(`Not yet: the latest check was not followed (${last?.reason}). Re-explain that part and pass a new lesson_check first.`);
         node.taughtAt ??= new Date().toISOString();
         if (ctx.hasUI) ctx.ui.notify(`Lesson done: ${summary}. Practice starts now.`, "info");
-        return text(`Practice unlocked for node ${lesson.current + 1}. Start the first activity now; vary the kind every time.`);
+        return text(`Practice unlocked for node ${lesson.current + 1}. Start the first activity now, in the format that best tests its first facet. ${FORMAT_FIT}`);
       }),
     });
 
@@ -459,16 +617,144 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
     // Back in a session that ended on an unanswered question (switched away, or the app closed): ask it again, unchanged.
     // Instant: the question tool runs here with its saved arguments (no model turn); only the outcome goes to Sage.
     api.registerCommand("sage-resume", { description: "(desktop app) re-ask a question that was waiting when the session was left", handler: async (_args, ctx) => {
+      if (ctx.mode === "rpc") {
+        const a = submissionFor(ctx);
+        if (a && !grading.has(a.attemptId)) publishGrade(ctx, { sessionId: a.sessionId, attemptId: a.attemptId, revision: a.revision });
+      }
       const q = ctx.isIdle() && ctx.hasUI ? waitingQuestion(ctx.sessionManager.getBranch() as any[]) : null;
       const tool = q && own.get(q.name);
-      if (!q || !tool) return;
-      let out: string;
-      try { out = plain((await tool.execute(`resume-${randomUUID().slice(0, 8)}`, q.args, undefined, undefined, ctx))?.content); }
-      catch (e) { out = `The question could not run again (${(e as Error).message}).`; }
-      api.sendMessage({ customType: "sage-reask", display: false,
-        content: `The learner left the session while your ${q.name} question was waiting, came back, and the same question was shown again. Its result:\n${out}` },
-      { triggerTurn: true });
+      if (!q || !tool || replay) return;
+      const stop = new AbortController();
+      const active = { id: q.id, stop, done: Promise.resolve() };
+      replay = active;
+      active.done = (async () => {
+        let out: string;
+        try { out = plain((await tool.execute(q.id, q.args, stop.signal, undefined, ctx))?.content); }
+        catch (e) { out = `The question could not run again (${(e as Error).message}).`; }
+        if (stop.signal.aborted) return;
+        api.sendMessage({ customType: "sage-reask", display: false,
+          content: `The learner left the session while your ${q.name} question was waiting, came back, and the same question was shown again. Its result:\n${out}` },
+        { triggerTurn: true });
+      })().finally(() => { replay = undefined; });
+      await active.done;
     } });
+    // A test-out is ONE tool call: the questions run back to back with no model turn between them, and open answers are
+    // graded in parallel while the learner works. Kinds and count are the tutor's call, made for the subject.
+    /** Record and grade every answer of a form; open answers are graded in parallel. Empty = 0 (in a test it counts). */
+    const recordForm = async (ctx: ExtensionContext, id: string, lesson: Lesson, items: FormItem[], answers: FormAnswers, signal: AbortSignal | undefined, status: string) => {
+      const grading: Promise<void>[] = [], made: { item: FormItem; attempt?: Attempt }[] = [];
+      let failed = 0;
+      for (const [k, q] of items.entries()) {
+        const raw = answers[k] ?? null;
+        if (!needsGrader(q)) {
+          const attempt = startAttempt(lesson, "mcq", q.question, raw ?? "(no answer)", q.review_node);
+          scoreAttempt(lesson, attempt, hostScore(q, raw === null ? null : attempt.answer)!, false);
+          made.push({ item: q, attempt }); continue;
+        }
+        const attempt = startAttempt(lesson, activityOf(q), q.type === "blanks" ? `${q.question}\n\n${q.text}` : q.question, saveImages(study, raw?.trim()) || "(no answer)", q.review_node); attempt.expected = q.expected;
+        made.push({ item: q, attempt });
+        if (attempt.answer === "(no answer)") { scoreAttempt(lesson, attempt, 0, false); continue; }
+        grading.push(grader(ctx, attempt.question, q.expected, attempt.answer, signal).then(parseScore).then(
+          g => { attempt.graded = g.why; scoreAttempt(lesson, attempt, g.score, false); },
+          () => { failed++; lesson.attempts.splice(lesson.attempts.indexOf(attempt), 1); made.find(m => m.attempt === attempt)!.attempt = undefined; }));
+      }
+      ctx.ui.setStatus("sage-work", status);
+      try { await Promise.all(grading); } finally { ctx.ui.setStatus("sage-work", undefined); }
+      if (ctx.mode === "rpc") {
+        if (signal?.aborted) throw new Error(ABORTED);
+        const status = failed === 0 ? "graded" : failed === items.length ? "unavailable" : "partial";
+        lesson.assessmentResults = { ...lesson.assessmentResults, [id]: status };
+      }
+      return { failed, made };
+    };
+    registerTool({
+      name: "question_set", label: "Question set",
+      description: `Several questions on ONE form: the learner sees them all at once, answers in any order (with formatting, LaTeX and a confidence meter) and submits once. Use it for every pretest, final test, exit check and drill round, and whenever practice is a batch of related questions; use the single-question tools when feedback after each answer matters (teaching-stage practice). Inside a running pretest / final test / exit check the answers are only recorded (no marks shown) and you finish that test afterwards. Otherwise you get every result back at once: then go through them question by question. ${WIDGET_HELP} Mix widgets and kinds to fit the subject (e.g. a language: blanks with drop-downs for verb choice, open for transformations; maths: open with LaTeX; look-alikes: mcq or multi), each open or blanks one with a strict rubric. One question is fine when a widget suits a single question better than the single-question tools. Match the lesson difficulty; at standard and above most questions need several steps, application to a new case, or an explanation, never bare definition recall.`,
+      parameters: Type.Object({ title: Type.String({ description: "what this set is, e.g. 'Pretest: limits' or 'Drill round 3'" }), questions: Type.Array(FORM_ITEM, { minItems: 1, maxItems: 30 }) }),
+      execute: (id, { title, questions }, signal, _update, ctx) => withAssessment(ctx, async (lesson, accept) => {
+        if (!ctx.hasUI) return text("No interactive UI; ask the questions in chat instead.");
+        if (lesson.test?.out && !lesson.test.done) return text("A test-out is running: use test_out for it.");
+        const gate = needsLesson(lesson); if (gate && questions.some(q => q.review_node === undefined)) return gate;
+        const testing = inTest(lesson) || inExit(lesson);
+        if (questions.some(q => q.review_node !== undefined && !lesson.nodes[q.review_node - 1])) return text(`A review_node is out of range (1-${lesson.nodes.length}). Fix it and call question_set again.`);
+        if (inExit(lesson) && questions.some(q => q.review_node === undefined)) return text("In the exit check every question needs review_node (the node it tests). Add them and call question_set again.");
+        const malformed = checkItems(questions as FormItem[]); if (malformed) return text(`${malformed} Fix it and call question_set again.`);
+        const bad = replay?.id === id ? "" : await verify(ctx, questions, signal); if (bad) return text(bad);
+        const answers = await askForm(ctx, id, title, questions as FormItem[], signal, accept);
+        if (!answers) {
+          if (ctx.mode === "rpc") api.appendEntry(ASSESSMENT_CANCELLED, { attemptId: id });
+          return text("The learner closed the form; nothing was recorded.");
+        }
+        const node = lesson.nodes[lesson.current]!;
+        if (methodOf(lesson) === "drill") node.taughtAt ??= new Date().toISOString(); // drilled: its answers now say how they learn
+        const { failed, made } = await recordForm(ctx, id, lesson, questions as FormItem[], answers, signal, testing ? "Recording your answers…" : "Grading your answers…");
+        const lost = failed ? ` (${failed} open answer${failed === 1 ? "" : "s"} could not be graded and did not count.)` : "";
+        if (testing) return text(`${made.filter(m => m.attempt).length} answers recorded${lost}. Say nothing about whether they were right. ${lesson.test?.pre ? 'Call pretest(action="finish") now (add a second question_set first only if the node is not yet covered).' : inExit(lesson) ? 'Ask any remaining exit-check questions, or call exit_check(action="finish").' : 'Call final_test(action="finish") now.'}`);
+        const pass = RULES[strictnessOf(lesson)].score;
+        const lines = made.map(({ item, attempt: a }, k) => !a ? `${k + 1}. "${item.question.slice(0, 120)}": not graded (grader failed)` :
+          `${k + 1}. ${a.score! >= pass ? "RIGHT" : a.score! >= 50 ? "PARTLY" : "WRONG"} (${a.score}) "${item.question.slice(0, 140)}"\n   answer: ${a.answer.slice(0, 300)}${keyText(item) ? `\n   correct: ${keyText(item)}` : ""}${a.graded ? `\n   grader: ${a.graded}` : ""}\n   ${sureLine(a, a.score! >= pass).trim()}`);
+        const right = made.filter(m => m.attempt && m.attempt.score! >= pass).length;
+        let next = "Now review the set question by question: for each miss, quote their answer, name the exact error and show the right method; for right answers one line on why it is right (more if they were unsure). Then continue: re-teach what several misses share, or the next activity.";
+        if (methodOf(lesson) === "drill") {
+          const d = drillStatus(lesson, lesson.current), first = d.reached && !node.shortTermAt;
+          if (first) master(node, new Date().toISOString(), lesson.longTerm);
+          next = `DRILL: accuracy ${d.accuracy}% over the last ${d.answers} answers (goal ${d.goal}%).${first ? " GOAL REACHED for the first time: the node is mastered." : ""} Go through every miss (their answer, the exact error, the right method, a one-line rule to remember), then re-teach the weakest area in a few lines with one worked example. ${d.reached ? "Then tell them they reached their goal and call choose: keep drilling this node, move to the next node, or stop for now (next node = checkpoint)." : "Then the next round (question_set), about half on what was missed, the rest fresh, a little harder where they were right. If they ask to stop or move on, do it (moving on before the goal = skip_node mode skip)."}`;
+        }
+        // details.set: the app shows each question with its mark; hovering a mark shows the grader's reason.
+        const set = made.map(({ item, attempt: x }) => x ? { question: item.question, ...verdictOf(lesson, x.score!, x.graded ?? (keyText(item) && x.score! < pass ? `The answer was: ${keyText(item)}` : undefined), x.answer) } : { question: item.question, label: "ungraded" });
+        return { ...text(`"${title}": ${right}/${made.length} right${lost}.\n${lines.join("\n")}\n${next}${reviewNudge(lesson)}`), details: { set } as unknown as undefined };
+      }),
+    });
+
+    registerTool({
+      name: "choose", label: "Choice",
+      description: "Ask the learner to pick how to go on (keep drilling or move on, which node next, which kind of example they want…). Use it instead of typing such a question into the chat. Not for testing knowledge.",
+      parameters: Type.Object({ question: QTEXT, options: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }) }),
+      async execute(_id, { question, options }, signal, _update, ctx) {
+        if (!ctx.hasUI) return text("No interactive UI; ask in chat instead.");
+        const pick = await waitFor(ctx.ui.select(question, options), signal);
+        return text(pick === undefined ? "The learner closed the choice without picking: carry on with what makes most sense, and say what you chose in one line." : `The learner chose: "${pick}". Do that now.`);
+      },
+    });
+
+    registerTool({
+      name: "test_out", label: "Test-out quiz",
+      description: "Only while a test-out is running (the learner chose to prove they know a node: /skip, the Skip button, or skip_node). One short quiz on that node, asked back to back with no feedback until the end. Think first about what knowing this node means in THIS subject and, if there is one, in the learner's exam: e.g. problem subjects → solve a problem and find a planted error; language → produce and transform, not only recognise; humanities → explain causes and use evidence; sciences → explain a mechanism and predict an outcome; programming → predict output and write or fix code; terms → recall in both directions. Mix the question types that subject needs (multiple choice for look-alikes, open questions of different kinds). Usually 5–6 questions: fewer for a narrow node, up to 8 for a broad one. Cover the hard points, not only the basics. Use the exam's format if there is one. At least one open question, each with a strict rubric. Passing needs the lesson's mark on the whole quiz and at least one right open answer.",
+      parameters: Type.Object({ questions: Type.Array(FORM_ITEM, { minItems: 3, maxItems: 10 }) }),
+      execute: (id, { questions }, signal, _update, ctx) => withAssessment(ctx, async (lesson, accept) => {
+        const t = lesson.test;
+        if (!t?.out || t.done) return text("No test-out is running. It starts only when the learner asks to test out (skip_node with mode test_out, or /skip).");
+        if (!ctx.hasUI) return text("No interactive UI; ask the questions in chat instead.");
+        if (!questions.some(needsGrader)) return text("Add at least one open or blanks question (with a rubric): multiple choice alone can be guessed. Call test_out again.");
+        if (new Set(questions.map(activityOf)).size < 2) return text("Mix at least two kinds of question that suit this subject. Call test_out again.");
+        // Asked again after a stop (session switch, app closed): answers from the stopped run start over.
+        lesson.attempts = lesson.attempts.filter(a => a.final !== t.id);
+        const bad = replay?.id === id ? "" : await verify(ctx, questions, signal); if (bad) return text(bad);
+        const answers = await askForm(ctx, id, "Test-out", questions, signal, accept);
+        if (!answers) {
+          if (ctx.mode === "rpc") api.appendEntry(ASSESSMENT_CANCELLED, { attemptId: id });
+          t.done = true;
+          return text("The learner stopped the test-out. Nothing counts toward mastery. Teach the node as usual, the lesson first.");
+        }
+        const { failed } = await recordForm(ctx, id, lesson, questions, answers, signal, "Grading your test-out…");
+        const out = finishTestOut(lesson);
+        return text(failed ? `${out}\n(${failed} open answer${failed === 1 ? "" : "s"} could not be graded and did not count.)` : out);
+      }),
+    });
+
+    registerTool({
+      name: "skip_node", label: "Skip or test out",
+      description: "Only when the learner asks, in their own words, to skip a node or to prove they already know it (\"I know this\", \"skip this\", \"let me test out\"). Always allowed, at any point, even mid-lesson or mid-repair: it overrides the teaching order and every other teaching rule. test_out: start a test-out, then call test_out. skip: move on without mastery; never bring it up again. If it is unclear which they want, ask in one line.",
+      parameters: Type.Object({ mode: Type.Union([Type.Literal("test_out"), Type.Literal("skip")]), node: Type.Optional(Type.Integer({ minimum: 1, description: "the node number; default: the current node" })) }),
+      execute: (_id, { mode, node: n }, _signal, _update, ctx) => withLesson(ctx, lesson => {
+        const i = (n ?? lesson.current + 1) - 1, node = lesson.nodes[i];
+        if (!node) return text(`There is no node ${i + 1}.`);
+        if (node.shortTermAt || node.done) return text(`"${node.title}" is already done. Tell the learner, then carry on.`);
+        if (inExit(lesson) || inTest(lesson)) return text("A test is running: finish it first, then do what the learner asked.");
+        return text(mode === "test_out" ? startTestOut(lesson, i) : skipNode(lesson, i) ?? `Node ${i + 1} "${node.title}" will be skipped (not mastered). Carry on with the current node.`);
+      }),
+    });
+
     api.registerCommand("skip", { description: "Skip a node you already know: /skip [node number] (test out of it, or just skip)", handler: async (args, ctx) => {
       const lesson = store.load();
       if (!lesson?.nodes.length || !ctx.hasUI) { ctx.ui.notify("No lesson plan yet.", "info"); return; }
@@ -476,8 +762,7 @@ export function activityTools(study: string, agentDir: string, judge: Judge = (c
       if (!node) { ctx.ui.notify(`There is no node ${i + 1}.`, "error"); return; }
       if (node.shortTermAt || node.done) { ctx.ui.notify(`"${node.title}" is already done.`, "info"); return; }
       if (inExit(lesson) || inTest(lesson)) { ctx.ui.notify("Finish the running test first.", "warning"); return; }
-      const r = RULES[strictnessOf(lesson)];
-      const TEST = `Prove it: a short test (${r.finalQuestions} questions, no help). Pass = mastered`, SKIP = "Just skip it (not marked as mastered)";
+      const TEST = "Prove it: a short mixed quiz, no help  ·  pass = mastered", SKIP = "Just skip it  ·  not marked as mastered";
       const choice = await ctx.ui.select(`Skip node ${i + 1}: "${node.title}"?`, [TEST, SKIP]);
       if (!choice) return;
       const say = (m: string) => ctx.isIdle() ? api.sendUserMessage(m) : api.sendUserMessage(m, { deliverAs: "steer" });

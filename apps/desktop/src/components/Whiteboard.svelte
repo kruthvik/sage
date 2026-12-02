@@ -69,7 +69,7 @@
     if (fallback) { run++; playing = false; } else if (tts.paused) tts.resume(); else tts.pause();
   }
   // While held after a step, → says the next step instead of only showing it.
-  const label = $derived(finished ? "Replay" : playing && !tts.paused ? "Pause" : held ? "Next step" : "Play");
+  const label = $derived(finished ? "Replay" : playing && !tts.paused ? "Pause" : held ? "Play next step" : "Play");
   function forward() { if (held) void play(held); else seek(next(ps, pos)); }
   function pauseEach() { store.prefs.boardPause = !store.prefs.boardPause; store.savePrefs(); }
   function replayScene() { const p = { scene: pos.scene, step: 0 }; seek(p); play(p); }
@@ -93,11 +93,11 @@
   function close() { run++; tts.stop(); onclose(); }
 
   function onkey(e: KeyboardEvent) {
-    if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && e.key === " ")) return;
-    if (e.key === " ") toggle();
+    if (e.key === "Escape" && full) full = false;
+    else if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && e.key === " ")) return;
+    else if (e.key === " ") toggle();
     else if (e.key === "ArrowRight") forward();
     else if (e.key === "ArrowLeft") seek(prev(ps, pos));
-    else if (e.key === "Escape" && full) full = false;
     else return;
     e.preventDefault();
   }
@@ -184,7 +184,7 @@
   </div>
 
   <div class="bar">
-    <button onclick={toggle} aria-label={label}>{label}</button>
+    <button onclick={toggle}>{label}</button>
     <button onclick={() => seek(prev(ps, pos))} aria-label="Back one step" disabled={flat <= 0}>←</button>
     <button onclick={forward} aria-label="Next step" disabled={flat >= ps.length - 1}>→</button>
     <button class:active={store.prefs.boardPause} onclick={pauseEach} aria-pressed={store.prefs.boardPause} title="Stop after each step until you press Play or →">Pause each step</button>

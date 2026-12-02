@@ -46,11 +46,13 @@
   onMount(() => { void search(); void refreshInstalled(); });
 </script>
 
-<form class="row" onsubmit={e => { e.preventDefault(); void search(); }}>
+<form class="row" aria-label="Search Pi packages" onsubmit={e => { e.preventDefault(); void search(); }}>
   <input bind:value={q} placeholder="Search Pi packages: web search, MCP, voice, themes…" aria-label="Search Pi packages" style="flex:1" />
-  <button disabled={loading}>{loading ? "Searching…" : "Search"}</button>
+  <button disabled={loading}>Search packages</button>
 </form>
 <p class="tiny muted">From <a href="https://pi.dev/packages" target="_blank" rel="noreferrer">Pi's package gallery</a>, most used first. Packages run with your user's permissions: open a package's page to check it before you install it.</p>
+{#if !isTauri()}<p class="tiny muted">Open the desktop app to install packages.</p>{/if}
+{#if loading}<p class="small muted" role="status">Searching packages…</p>{/if}
 {#if error}<p class="small err" role="alert">{error}</p>{/if}
 {#if log}<pre class="tiny log">{log}</pre>{/if}
 <ul class="hub" aria-busy={loading}>
@@ -78,7 +80,8 @@
   .hub { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; max-height: 28rem; overflow-y: auto; }
   .hub li { display: flex; align-items: flex-start; gap: .75rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
   .meta { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; }
-  .name { font-weight: 600; color: var(--ink); }
+  .name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+  form input { min-width: 0; }
   .desc { flex-basis: 100%; margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .err { color: var(--block); }
   .log { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: .5rem; max-height: 10rem; overflow: auto; white-space: pre-wrap; }

@@ -7,6 +7,10 @@
   import type { Rec } from "../lib/pi.ts";
   import Ink from "./Ink.svelte";
 
+  let { compact = false }: { compact?: boolean } = $props();
+  const paneTarget = $derived(browser.visible ? "Show sessions" : "Show lesson and pages");
+  const answering = $derived(store.dialogs.some(d => d.ask && !d.held)); // an open question: the message box is secondary
+
   const model = $derived(store.state.model ? `${store.state.model.provider}/${store.state.model.id}` : "");
   const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 
@@ -80,7 +84,7 @@
   });
 </script>
 
-<div class="composer card" class:hover role="group" aria-label="Message Sage" ondragover={e => { e.preventDefault(); hover = true; }} ondragleave={() => (hover = false)} ondrop={drop}>
+<div class="composer card" class:hover class:answering role="group" aria-label="Message Sage" ondragover={e => { e.preventDefault(); hover = true; }} ondragleave={() => (hover = false)} ondrop={drop}>
   {#if slash.length}
     <ul class="slash" role="listbox" aria-label="Commands">
       {#each slash as c, i (c.name)}<li role="option" aria-selected={i === sel}><button class="quiet" class:on={i === sel} onmouseenter={() => (sel = i)} onclick={() => { store.draft = `/${c.name}`; void send(); }}><code>/{c.name}</code><span class="small muted">{hint(c)}</span></button></li>{/each}
@@ -94,9 +98,9 @@
     </div>
   {/if}
   {#if inking}<Ink onattach={png => void addBlob(png)} onclose={() => { inking = false; box?.focus(); }} />{/if}
-  <textarea bind:this={box} bind:value={store.draft} rows="2" onkeydown={keys} onpaste={paste} aria-label="Message"
+  <textarea bind:this={box} bind:value={store.draft} rows={answering ? 1 : 2} onkeydown={keys} onpaste={paste} aria-label="Message"
     placeholder={store.dialogs.some(d => d.ask) ? "Ask Sage anything before you answer…" : store.busy ? "Add a note while Sage works (it reads it before its next step)…" : "Ask a question, or name a topic to learn"}></textarea>
-  <div class="row">
+  <div class="row tools" class:compact>
     <button class="quiet small icon" title="Attach files (or drag them in; paste images with Ctrl+V)" aria-label="Attach files" onclick={async () => files.push(...await pickFiles())}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5 12.2 19.3a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3" /></svg></button>
     <button class="quiet small icon" title="Handwrite your working (pen, finger or mouse)" aria-label="Handwriting pad" aria-pressed={inking} onclick={() => (inking = !inking)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></svg></button>
     {#if store.models.length}
@@ -110,7 +114,11 @@
     {/if}
     {#if store.cost > 0}<span class="tiny muted" title="Estimated API cost of this session">${store.cost.toFixed(2)}</span>{/if}
     <span class="spacer"></span>
-    <button class="quiet small icon" title="Lesson and pages (Ctrl+\)" aria-label="Lesson and pages" aria-pressed={browser.visible} onclick={() => (browser.visible = !browser.visible)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M14 4.5v15" /></svg></button>
+    {#if compact}
+      <button id="pane-switch" class="small pane-switch" title={paneTarget + " (Ctrl+\\)"} onclick={() => (browser.visible = !browser.visible)}>{paneTarget}</button>
+    {:else}
+    <button id="pane-switch" class="quiet small icon" title="Lesson and pages (Ctrl+\)" aria-label="Lesson and pages" aria-pressed={browser.visible} onclick={() => (browser.visible = !browser.visible)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M14 4.5v15" /></svg></button>
+    {/if}
     {#if store.busy}<button class="small" onclick={() => store.stop()} title="Stop (Esc)">Stop</button>{/if}
     <button class="primary send" disabled={!store.draft.trim() && !images.length && !files.length} onclick={send} title="Send (Enter)" aria-label="Send">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -138,6 +146,14 @@
   .pill { min-width: 0; flex: 0 1 auto; }
   .composer { min-width: 0; grid-template-columns: minmax(0, 1fr); }
   .composer > .row { gap: .25rem; flex-wrap: nowrap; }
+  .composer > .tools.compact { flex-wrap: wrap; }
+  /* An open question gets the height on a short window: the message box stays, one line high. */
+  @media (max-height: 700px) {
+    .composer.answering { padding: .45rem .7rem .35rem .8rem; gap: .15rem; }
+    .composer.answering textarea { min-height: 1.7rem; }
+    .composer.answering .pill { display: none; } /* model and thinking pickers come back when the question closes */
+  }
+  .pane-switch { white-space: normal; text-align: left; }
   .chip { padding: .15rem .4rem; font-weight: 500; }
   .chip img { height: 2.5rem; border-radius: .2rem; }
   .pic { position: relative; display: inline-flex; }

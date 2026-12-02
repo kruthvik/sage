@@ -47,7 +47,12 @@ jobs:
           if (!(Test-Path (Join-Path $destination 'Sage.exe')) -and !(Test-Path (Join-Path $destination 'sage-desktop.exe'))) {
             throw 'The installed desktop executable is missing'
           }
-          $output = & (Join-Path $destination 'bun.exe') (Join-Path $destination 'tutor/sage.ts') --smoke
+          # The app unpacks tutor.tgz the same way on its first start (lib.rs sync_runtime).
+          $tutor = Join-Path $env:RUNNER_TEMP 'sage-tutor'
+          New-Item -ItemType Directory -Force $tutor | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf (Join-Path $destination 'tutor.tgz') -C $tutor
+          if ($LASTEXITCODE -ne 0) { throw 'Could not unpack tutor.tgz' }
+          $output = & (Join-Path $destination 'bun.exe') (Join-Path $tutor 'sage.ts') --smoke
           if ($LASTEXITCODE -ne 0 -or $output -notmatch '^ok') { throw 'The installed tutor did not start offline' }
           $uninstall = Start-Process (Join-Path $destination 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw 'NSIS uninstall failed' }

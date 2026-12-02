@@ -1,7 +1,8 @@
 // Builds what the installer ships beside Sage.exe (run by `bun run tauri build` through beforeBuildCommand):
 // - src-tauri/binaries/bun-<target>.exe: this Bun. Tauri installs it as bun.exe.
-// - src-tauri/sidecar/tutor/: the tutor's source (apps/sage) with its own bun.lock and node_modules (Pi and the rest).
-// On start, the app copies tutor/ to ~/.sage/runtime and runs it there with bun.exe (lib.rs). That copy is writable, so
+// - src-tauri/sidecar/tutor.tgz: the tutor's source (apps/sage) with its own bun.lock and node_modules (Pi and the rest),
+//   and stamp.txt beside it.
+// On start, the app unpacks tutor.tgz to ~/.sage/runtime and runs it there with bun.exe (lib.rs). That copy is writable, so
 // `sage update` updates Pi in place (bun add, start check, rollback), the same as in the repo.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,13 +17,16 @@ const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) => {
   return { ok: r.exitCode === 0, out: `${r.stdout}${r.stderr}` };
 };
 
-/** Deletes files Bun never runs (*.map, *.d.ts, @types) from the shipped packages: about half of their size. Pi's own
- *  types stay, for /build. The smoke runs below run on the pruned tree. Returns the MB removed. */
+/** Deletes files Bun never runs from the shipped packages: source maps, type files, @types, other packages' docs and
+ *  Pi's doc screenshots. Pi's own types and docs stay, for /build. The smoke runs below run on the pruned tree.
+ *  Returns the MB removed. */
 function prune(modules: string) {
   let bytes = 0;
-  for (const rel of new Bun.Glob("**/*.{map,d.ts,d.mts,d.cts}").scanSync({ cwd: modules, dot: true })) {
+  for (const rel of new Bun.Glob("**/*.{map,d.ts,d.mts,d.cts,md,markdown,png,scss}").scanSync({ cwd: modules, dot: true })) {
     const path = rel.replace(/\\/g, "/");
-    if (path.startsWith("@earendil-works/") && !path.endsWith(".map")) continue;
+    // Pi keeps its types and docs (for /build) and the images its TUI loads from dist/.
+    if (path.startsWith("@earendil-works/") && (/\.(d\.[mc]?ts|md)$/.test(path) || path.includes("/dist/"))) continue;
+    if (/(^|\/)(licen[cs]e|copying|notice)[^/]*$/i.test(path)) continue; // licenses ship with the code
     const file = join(modules, rel);
     bytes += Bun.file(file).size; rmSync(file);
   }
@@ -44,9 +48,9 @@ const stage = mkdtempSync(join(tmpdir(), "sage-tutor-"));
 try {
   // Copy only release inputs. A local .json or .md file must not enter the installer.
   const source = [
-    "accounts.ts", "activities.ts", "board.ts", "brain-template.md", "builder.ts", "bundle.ts", "cram.ts",
-    "learner.ts", "lesson.ts", "mastery.ts", "package.json", "prompts.ts", "resources.ts", "sage.ts",
-    "templates.ts", "tools.ts", "tutor.md",
+    "accounts.ts", "activities.ts", "board.ts", "brain-template.md", "builder.ts", "bundle.ts", "cram.ts", "forms.ts",
+    "learner.ts", "lesson.ts", "mastery.ts", "package.json", "prompts.ts", "resources.ts", "sage.ts", "sources.ts",
+    "studio.ts", "study-widgets.ts", "templates.ts", "tools.ts", "tutor.md",
   ];
   for (const f of source) cpSync(join(sage, f), join(stage, f));
   console.log("sidecar: installing the tutor's packages");
@@ -67,9 +71,17 @@ try {
   for (const f of [".smoke-home", "sage.min.js", "worker.js"]) rmSync(join(stage, f), { recursive: true, force: true });
   writeFileSync(join(stage, "stamp.txt"), String(Date.now())); // a new build: the app refreshes ~/.sage/runtime
 
+  // One archive, not 7000 small files: the installer is smaller and faster, and the app unpacks it once into
+  // ~/.sage/runtime (lib.rs sync_runtime), so the install folder holds no second copy of the packages.
   const out = join(tauri, "sidecar");
   rmSync(out, { recursive: true, force: true });
-  cpSync(stage, join(out, "tutor"), { recursive: true });
+  mkdirSync(out, { recursive: true });
+  // Windows' own tar (bsdtar), the one the app unpacks with; Git's GNU tar misreads "C:\" paths.
+  const tarExe = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+  const tar = sh([tarExe, "-czf", join(out, "tutor.tgz"), "-C", stage, "."], stage);
+  if (!tar.ok) fail(`tar failed:\n${tar.out}`);
+  cpSync(join(stage, "stamp.txt"), join(out, "stamp.txt"));
+  console.log(`sidecar: tutor.tgz is ${Math.round(Bun.file(join(out, "tutor.tgz")).size / 1048576)} MB`);
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

@@ -2,6 +2,7 @@
   import { win } from "../lib/win.svelte.ts";
   import { MediaQuery } from "svelte/reactivity";
   import { store } from "../lib/store.svelte.ts";
+  import FocusSound from "./FocusSound.svelte";
   import { allThemes, applyTheme } from "../lib/themes.ts";
   import Logo from "./Logo.svelte";
   import { nav } from "../lib/nav.svelte.ts";
@@ -68,6 +69,7 @@
     {/if}
   </ul>
 
+  {#if store.prefs.focusSounds}<FocusSound />{/if}
   <div class="foot">
     <button class="quiet" class:on={store.view === "settings"} title="Settings (Ctrl+,)" onclick={() => (store.view = store.view === "settings" ? "chat" : "settings")}>Settings</button>
     <span class="spacer"></span>

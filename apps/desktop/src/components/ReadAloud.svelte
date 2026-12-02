@@ -49,7 +49,8 @@
   .player button { width: 2.2rem; height: 2.2rem; padding: 0; justify-content: center; border-radius: 50%; font-size: .85rem; }
   .rate { font-size: .72rem !important; font-weight: 700; font-variant-numeric: tabular-nums; }
   .play.busy { animation: pulse 1.4s ease-in-out infinite; }
+  :global([data-reduced-motion]) .play.busy { animation: none; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--sun) 45%, transparent); } }
-  .status { position: absolute; right: calc(100% + .5rem); top: 50%; transform: translateY(-50%); white-space: nowrap; margin: 0; padding: .25rem .6rem; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+  .status { position: absolute; right: calc(100% + .5rem); top: 50%; transform: translateY(-50%); width: max-content; max-width: min(14rem, 35vw); overflow-wrap: anywhere; margin: 0; padding: .25rem .6rem; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
   .chip { position: fixed; z-index: 40; transform: translate(-50%, calc(-100% - .4rem)); padding: .3rem .7rem; font-size: .8rem; border-radius: var(--r); border-color: var(--ink); box-shadow: var(--lift); }
 </style>
