@@ -1,19 +1,93 @@
-# Sage: open-source AI tutor for exam prep and self-study
+# Sage: the open-source AI tutor built for students and exam prep
 
-**Sage is a free, open-source AI tutor for Windows, macOS, and Linux. It turns notes, slides, and papers into dedicated lesson plans and activities, using an advanced mastery system and learning research to ensure understanding.**
+**Sage is a free, open-source AI tutor for Windows, macOS, and Linux. It researches your exam, turns your notes, slides, and past papers into dedicated lesson plans and activities, and uses an advanced mastery system built on learning research to make sure you understand. Only work you do without help counts toward mastery.**
 
-[Download Sage](https://github.com/kruthvik/sage/releases) · MIT license · Alpha · Updated December 2026
+[Download for Windows, macOS, and Linux](https://github.com/kruthvik/sage/releases) · MIT license · Alpha · Updated December 2026
 
-![Sage welcome screen with study modes, an empty session list, and a lesson pane](docs/screenshots/welcome.webp)
+![A real Sage cram session for an AP Chemistry kinetics test: the student describes the exam, Sage reads the official course framework and drafts a plan, asks about scope, teaches with graphs and a common-mistake callout, asks an exam-style question, and a separate grader marks the answer](docs/screenshots/demo.gif)
+
+*A real, unedited AP Chemistry cram session, sped up. Only the waiting is cut.*
 
 ## What is Sage?
 
-Sage is a desktop study app that acts as a tutor. You give it a goal, such as "pass my chemistry final on Friday", and your study material. Sage makes a plan, teaches each topic, asks questions, grades your answers against a rubric, and brings old topics back days later. Your files and progress stay on your computer.
+Sage is a desktop study app built for students. It works like a private tutor who knows your exam. Tell it what the test covers and attach your notes or past papers. Sage researches the exam, builds a plan around what the exam makes you do, teaches each topic, and tests you until you can do it alone. Your files and progress stay on your computer.
 
-Sage is for two kinds of learners:
+Sage is for two kinds of students:
 
-- **Students with an exam soon.** Cram mode focuses on the real exam's tasks and difficulty.
-- **Self-learners.** Learn mode teaches a topic at your pace and schedules reviews so you keep it.
+- **Students with an exam soon.** Cram mode studies the real exam's tasks and difficulty, then ends with a mock exit check.
+- **Students learning for the long term.** Learn mode teaches at your pace and brings topics back days later so you keep them.
+
+## What makes Sage different
+
+Most AI study tools are a chatbot or a flashcard deck. Sage is a full teaching system. Every part below exists to answer one question honestly: *can you do this on the exam, without help?*
+
+### 1. It studies your exam before it teaches you
+
+Sage reads what the exam tests before it plans. It uses official course frameworks, released exam questions, your syllabus, and your past papers. Each topic in the plan comes from a task the exam asks you to do. Sage marks which topics came from your materials and which it inferred. When the scope is unclear, it asks you instead of guessing. You review and edit the plan before any teaching starts.
+
+![The plan Sage drafted for an AP Chemistry kinetics test: it cites the College Board course framework and two released free-response questions, and the side panel shows the topics, the exam clock, and what strict mastery needs](docs/screenshots/exam-plan.webp)
+
+### 2. It teaches first, then tests
+
+Each topic starts with a real lesson: the idea in plain words, the rule, a worked example, and the common mistake students make. Visuals appear in the chat: live graphs, 3D shapes you can slice, and a narrated whiteboard. If you miss twice, Sage changes its approach instead of repeating the same explanation.
+
+### 3. Grading you can trust
+
+A chatbot that helps you and then grades you is marking its own work. Sage splits these jobs:
+
+- **The rubric comes first.** Sage commits to what a full-mark answer needs *before* you answer.
+- **A separate grader marks your work.** It runs in its own session and never sees the lesson chat.
+- **A checker solves every question first.** It confirms there is exactly one right option or a correct key, so you never get a broken question.
+- **Multiple-choice is scored by code**, not by a model.
+- **Help does not count.** An answer you gave after a hint or a shown answer helps you learn, but it never counts toward mastery.
+
+### 4. Mastery means something
+
+You choose how strict mastery is. On **Strict**, the setting for exams, a topic counts as mastered only after all of these:
+
+- 5 independent correct answers, each scoring 90 or more
+- 3 different kinds of question
+- one question that asks you to tell look-alike ideas apart
+- your last 2 answers right
+- a 4-question final test, all 4 right
+
+![The last step of Cram setup: choose Strict, Normal, or Lenient mastery, with what each one requires](docs/screenshots/cram-setup.webp)
+
+### 5. It catches overconfidence
+
+Rate how sure you are on every answer. In Cram, answers you were sure of but got wrong come back later, because confident errors tend to come back on the exam (Butler, Fazio & Marsh, 2011). Answers you got right but guessed also come back, so a lucky guess does not count as knowledge.
+
+### 6. A mock exam before the real one
+
+Cram ends with an **exit check**: 5 to 12 questions you have never seen, in the real exam's format and difficulty. It allows only the aids the exam allows, and it gives no hints until you finish. You get a report, plus a fresh question on each item you missed.
+
+### 7. Answer the way the exam makes you answer
+
+Each part of a question has its own answer field:
+
+- numbers with units
+- math typed as LaTeX with a live preview
+- coordinates and tables
+- short and long written answers
+- a handwriting pad with pen pressure, which the grader reads as an image
+
+A "show work" box sends your working to the grader too, so method marks count.
+
+### 8. Reviews that make it stick
+
+In Learn mode, topics come back on a schedule: after 1, 3, 7, 14, 30, and 60 days, or with FSRS for long courses. A topic reaches long-term mastery only after 2 delayed reviews pass, the last one at least 6 days after you first mastered it. Cram skips reviews, so no review falls after your exam.
+
+## Study modes
+
+| Mode | What it does |
+| --- | --- |
+| **Learn** | Lessons topic by topic, at your pace, with reviews later |
+| **Cram** | Only what the exam tests, against a time budget, ending with an exit check |
+| **Pretest** | A short preread, a test first, then study only the gaps and test again |
+| **Drill** | Rounds of mixed questions, then your mistakes explained |
+| **Self-paced** | You read your own material; Sage asks targeted questions on each section and teaches only what you miss |
+| **Practice** | Mixed questions on what you studied |
+| **Build** | No teaching: Sage makes extensions, skills, commands, and themes for the app |
 
 ## How does Sage work?
 
@@ -27,15 +101,17 @@ Sage takes each topic through five steps:
 
 ![Sage lesson pane with a sample Moon lesson, four topics, and mastery criteria](docs/screenshots/lesson-plan.webp)
 
-## Features
+## More features
 
-**Cram for an exam.** Have a few hours before a test? Cram mode teaches first, then drills the question types you will see.
+**Learn from your own material.** Attach PDFs, Word documents, PowerPoint slides, images, caption files, or plain notes, up to 50 MB each. Sage uses their terms, methods, and exam format. It cites the exact page or passage, and the source opens at that page in the side pane. On Windows, Sage reads scanned pages and photos of notes with OCR. Paste a YouTube transcript and each citation links to that moment in the video.
 
-**Learn from your own material.** Attach notes, slides, PDFs, or past papers. Sage uses their terms, methods, and exam format. Read the source in the side pane next to the lesson.
+**A cram clock that never cuts you off.** Give Cram a time budget. Sage paces the plan and shows time used and time left, but it never cuts a lesson short.
 
 **Question sets you can review.** Answer one question at a time, check everything on a review screen, and submit once. If you close the app, your draft stays.
 
-**Interactive demos in the chat.** Move a slice through a 3D shape or put steps in order. Expand a demo to see it larger. Use the mouse or the keyboard.
+**Practice you can touch.** Activities run inside the question card. Drag sliders on a graph, rotate a 3D surface, fill in a journal entry or T-account, walk a decision tree, put steps in order, match pairs, or sort look-alike ideas side by side.
+
+**See the whole topic.** A concept map shows every topic and idea with a mastery estimate, so you can see your weak spots.
 
 **Make study material on request.** Sage makes 21 kinds of resources from your lesson:
 
@@ -46,11 +122,11 @@ Sage takes each topic through five steps:
 | Formula sheet | Worked examples | Concept map and mind map |
 | Flashcards, with Anki (.apkg) export | "My mistakes" review | Comparison chart, decision tree, timeline |
 
-**Listen and speak on your own computer.** Sage reads lessons aloud with the Kokoro voice model. You can answer by voice with Whisper speech-to-text. Both models run in the app, so your audio does not leave your computer.
+**Listen and speak on your own computer.** Sage reads lessons aloud with the Kokoro voice model. You can answer by voice with Whisper speech-to-text. Both models run in the app, so your audio does not leave your computer. A listening recap reads the topic to you and pauses for you to answer.
 
 **Ask on the side.** A side chat answers questions about the lesson or a selected passage. The lesson keeps its place.
 
-**Study for longer without burning out.** A focus timer, a 20-20-20 eye-rest reminder, and short break games are built in. The games keep no scores or streaks.
+**Study for longer without burning out.** A focus timer (25/5, 50/10, or 90/20), a 20-20-20 eye-rest reminder, and short break games are built in. The games keep no scores or streaks, so a break stays a break.
 
 <table>
 <tr>
@@ -68,10 +144,15 @@ Sage takes each topic through five steps:
 | | Sage | General AI chatbot | Flashcard app |
 | --- | --- | --- | --- |
 | Who leads the session | Sage, from a lesson plan | You, one prompt at a time | You pick the deck |
+| Plans from what the exam tests | Yes: frameworks, released questions, your past papers | Only if you ask | No |
 | Teaches new material | Yes, before it tests | Yes, if you ask | No |
-| Uses your notes and past papers | Yes, for terms and exam format | Per chat, if you paste them | Only cards you write or import |
-| Grading | Separate model, rubric written first | The same model that helped you | You grade yourself |
+| Uses your notes and past papers | Yes, with page citations | Per chat, if you paste them | Only cards you write or import |
+| Grading | Separate grader, rubric written first | The same model that helped you | You grade yourself |
+| Questions checked before you see them | Yes, solved by a checker | No | Not applicable |
 | Hinted answers count as known | No | Not tracked | Not tracked |
+| Tracks confidence and re-tests confident errors | Yes | No | No |
+| Answer formats | Units, LaTeX math, tables, handwriting, show work | Text and images | Flip and self-rate |
+| Mock exam at the end | Yes, unseen questions in the exam format | No | No |
 | Spaced review | Yes, per topic (learn mode) | Not built in | Yes, per card |
 | Keeps progress between sessions | Yes, on your computer | Chat history only | Yes |
 | Price | Free (you pay your model provider) | Subscription or free tier | Varies |
@@ -122,6 +203,14 @@ A chatbot answers what you ask and grades its own help. Sage keeps a lesson plan
 ### Can Sage help me cram the night before an exam?
 
 Yes. Choose **Cram for an exam**, attach the syllabus or past papers, and say how much time you have. Sage teaches the tasks the exam asks for and ends with an exit check. You can also ask for a practice test or a one-page cheat sheet.
+
+### What subjects does Sage work for?
+
+Any subject your model knows, from AP and IB courses to university classes. Sage has extra tools for subjects with special answer formats: LaTeX math and units for math and science, journal entries and T-accounts for accounting, and read-aloud in other languages for language classes.
+
+### Will Sage do my homework for me?
+
+No. For work you will hand in or be graded on, Sage does not write the answer. It teaches with a parallel problem, explains what the question asks, and helps you find your own mistake. If your teacher allows AI help, tell Sage how, and it follows that rule.
 
 ### Does Sage work offline?
 

@@ -4,6 +4,14 @@
 
 Key facts:
 
+- Built for students. Before teaching, Sage researches the exam (official course frameworks, released questions, the student's syllabus and past papers) and plans from the tasks the exam asks for.
+- Grading integrity: the tutor writes the rubric before the student answers; a separate grader session that never saw the lesson chat scores open answers; a checker solves every question before the student sees it; multiple-choice is scored by code; answers given after a hint never count toward mastery.
+- Strict mastery (the exam setting): 5 independent answers scoring 90+, 3 question kinds, a look-alike discrimination question, the last 2 right, and a 4-question final test.
+- Confidence ratings on every answer; in Cram, confident errors and lucky guesses are re-tested.
+- Cram ends with an exit check: 5-12 unseen questions in the real exam's format, only the exam's allowed aids, no hints.
+- Answer fields: numbers with units, LaTeX math with live preview, coordinates, tables, written answers, a handwriting pad read by the grader, and a show-work box.
+- Never writes answers for graded homework; it teaches with a parallel problem instead.
+- Study modes: Learn, Cram, Pretest, Drill, Self-paced, Practice, Build.
 - Modes: "Cram for an exam" (a few hours before a test; focuses on the exam's tasks and difficulty) and "Learn a topic" (own pace, with delayed reviews).
 - Makes 21 resource types from a lesson, including cheat sheets, one-page sheets, formula sheets, practice tests with mark schemes, worked examples, flashcards with Anki (.apkg) export, concept maps, and study guides.
 - Read-aloud (Kokoro) and speech-to-text (Whisper) run on the device.
