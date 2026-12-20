@@ -171,10 +171,6 @@ Yes. Pick **Cram**, attach the syllabus or past papers, and say how much time yo
 
 Anything your model knows, from AP and IB courses to university classes. Math and science get LaTeX input and units, accounting gets journal entries and T-accounts, and language classes get read-aloud in other languages.
 
-### Will Sage do my homework for me?
-
-No. For anything you'll hand in or be graded on, Sage won't write the answer. It works a similar problem with you, explains what the question is asking, and helps you find your own mistakes. If your teacher allows some AI help, tell Sage the rule and it will follow it.
-
 ### Does Sage work offline?
 
 No. Your files and history are stored locally, but the tutor calls a model provider online. Focus sounds work offline, and so do read-aloud and speech-to-text once their models have downloaded.
