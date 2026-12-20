@@ -1,0 +1,2 @@
+# Check out text as LF everywhere: prompts read at runtime (apps/sage/tutor.md) must be the same on every build machine.
+* text=auto eol=lf
