@@ -1,6 +1,6 @@
 # Windows alpha release checklist
 
-Run **Actions → Windows alpha installer** on `main` or the release commit. The workflow tests the source, builds the Tauri installer, and uploads the installer and SHA-256 checksum. It does not publish a release.
+Run **Actions → Desktop alpha installers** on `main` or the release commit. The Windows job tests the source, builds the NSIS installer, and smoke-tests the installed tutor. The macOS (arm64, x64) and Linux (AppImage, deb) jobs build their bundles. Each job uploads its installers with SHA-256 checksums. The workflow does not publish a release. macOS builds are ad-hoc signed, not notarized: users allow Sage once in **System Settings → Privacy & Security**.
 
 For a manual build, use a clean checkout on Windows x64. Do not use an environment with personal files, provider credentials, or Pi sessions.
 
@@ -37,6 +37,6 @@ Inspect the bundled files before upload. Install on a fresh Windows x64 machine 
 
 ## Publish
 
-Create a draft GitHub Release from the vetted commit. Use an alpha tag such as `v0.4.0-alpha.1`. Attach only the tested Windows x64 installer and its SHA-256 checksum. Mark the release as a pre-release. In the release notes, state the supported platform and known limits.
+Create a draft GitHub Release from the vetted commit. Use an alpha tag such as `v0.4.0-alpha.1`. Attach only the installers the workflow built and their SHA-256 checksums. Mark the release as a pre-release. In the release notes, state the supported platform and known limits.
 
 After publication, open **Releases** without signing in. Check that the installer is visible under **Assets**. Download it and compare its SHA-256 checksum with the published checksum.
