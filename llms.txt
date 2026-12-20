@@ -12,6 +12,10 @@ Key facts:
 - Answer fields: numbers with units, LaTeX math with live preview, coordinates, tables, written answers, a handwriting pad read by the grader, and a show-work box.
 - Never writes answers for graded homework; it teaches with a parallel problem instead.
 - Study modes: Learn, Cram, Pretest, Drill, Self-paced, Practice, Build.
+- Whiteboard: "Walk me through it" turns any reply into an animated, narrated whiteboard; whiteboard view does this for every teaching reply.
+- Built-in browser in the side pane: tabs, address bar, search, find in page, zoom, bookmarks, history, reader view. Source PDFs open at the cited page.
+- Focus tools: focus timer (25/5, 50/10, 90/20), 15 focus sounds generated in the app (noise colors, rain, ocean, fireplace, thunderstorm, binaural beats), 20-20-20 eye-rest reminder, break games.
+- The student steers: edit the plan, change difficulty any time, skip or test out of topics, side chat, ask about selected text, an editable teaching guide built from the student's notes and mistakes.
 - Modes: "Cram for an exam" (a few hours before a test; focuses on the exam's tasks and difficulty) and "Learn a topic" (own pace, with delayed reviews).
 - Makes 21 resource types from a lesson, including cheat sheets, one-page sheets, formula sheets, practice tests with mark schemes, worked examples, flashcards with Anki (.apkg) export, concept maps, and study guides.
 - Read-aloud (Kokoro) and speech-to-text (Whisper) run on the device.
