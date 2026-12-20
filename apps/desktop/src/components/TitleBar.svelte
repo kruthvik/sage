@@ -20,11 +20,13 @@
 </header>
 
 <style>
-  .titlebar { display: flex; align-items: center; height: 32px; flex: none; background: var(--paper); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-  .name { padding: 0 .8rem; font-size: .78rem; color: var(--muted); letter-spacing: .02em; }
+  /* Window chrome only: it blends into the canvas so the floating panels carry the layout. */
+  .titlebar { display: flex; align-items: center; height: 30px; flex: none; background: var(--paper); user-select: none; -webkit-user-select: none; }
+  .name { padding: 0 .9rem; font: 400 .72rem var(--mono); color: var(--muted); }
   .fill { flex: 1; align-self: stretch; }
-  button { width: 46px; height: 100%; padding: 0; border-radius: 0; display: grid; place-items: center; color: var(--ink); }
-  button:hover { background: var(--accent-soft); }
-  .close:hover { background: #c42b1c; color: #fff; }
+  button { width: 46px; height: 100%; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center; color: var(--muted); background: transparent; }
+  button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+  button:active:not(:disabled) { transform: none; }
+  button.close:hover:not(:disabled) { background: #c42b1c; color: #fff; }
   svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.1; }
 </style>

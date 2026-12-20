@@ -1,13 +1,16 @@
 <script module lang="ts">
   import type { StudyWidget as Widget } from "../../../sage/study-widgets.ts";
-  import { startOrder } from "../../../sage/study-widgets.ts";
   // One state per session and widget ID, shared by the inline and expanded views and kept when the reply re-renders.
-  type View = { a: number; b: number; slice: number; yaw: number; tilt: number; solid: boolean; order: string[] };
+  type View = { a: number; b: number; slice: number; yaw: number; tilt: number; solid: boolean; p: Record<string, number>; work: Record<string, any> }; // work: what the learner has done in a practice widget
   const views = new Map<string, View>();
   function viewOf(key: string, w: Widget) {
     const known = views.get(key);
     if (known) return known;
-    const v = $state({ a: w.kind === "plot" ? w.a : 0, b: w.kind === "plot" ? w.b : 0, slice: 0, yaw: 25, tilt: 25, solid: false, order: w.kind === "order" ? startOrder(w) : [] });
+    // a, b: the plot's coefficients, or the surface's trace point (the window's centre to start).
+    const mid = (r: number[]) => (r[0]! + r[1]!) / 2;
+    const v = $state({ a: w.kind === "plot" ? w.a : w.kind === "surface" ? mid(w.x) : 0, b: w.kind === "plot" ? w.b : w.kind === "surface" ? mid(w.y) : 0,
+      slice: 0, yaw: w.kind === "surface" ? -35 : 25, tilt: w.kind === "surface" ? 30 : 25, solid: false, work: {},
+      p: Object.fromEntries((w.kind === "graph" || w.kind === "surface" ? w.params ?? [] : []).map(q => [q.name, q.value])) });
     views.set(key, v);
     return v;
   }
@@ -16,19 +19,27 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import StudyPlot from "./StudyPlot.svelte";
-  import StudyOrder from "./StudyOrder.svelte";
-  import { readStudyWidget, orderAnswer, REVISE } from "../../../sage/study-widgets.ts";
-  import { store, type Dialog } from "../lib/store.svelte.ts";
+  import StudyGraph from "./StudyGraph.svelte";
+  import StudySurface from "./StudySurface.svelte";
+  import StudyMap from "./StudyMap.svelte";
+  import StudyLedger from "./StudyLedger.svelte";
+  import StudyTree from "./StudyTree.svelte";
+  import StudyRecall from "./StudyRecall.svelte";
+  import StudySteps from "./StudySteps.svelte";
+  import StudyCompare from "./StudyCompare.svelte";
+  import { PRACTICE_KINDS, readStudyWidget } from "../../../sage/study-widgets.ts";
+  import { store } from "../lib/store.svelte.ts";
+  import Md from "./Md.svelte";
 
-  // ask: the activity question waiting for this widget's answer (an inline activity only).
-  let { descriptor, fallback = "", ask }: { descriptor: unknown; fallback?: string; ask?: Dialog } = $props();
+  // graded: inside a question card, where a practice widget is the answer box: it checks nothing itself and its work leaves as text.
+  let { descriptor, fallback = "", graded = false, text = $bindable(""), started = $bindable(false) }: { descriptor: unknown; fallback?: string; graded?: boolean; text?: string; started?: boolean } = $props();
   const widget = $derived(readStudyWidget(descriptor));
+  const practice = $derived(!!widget && PRACTICE_KINDS.includes(widget.kind)); // fills the chat column: no Expand
   const view = $derived(widget ? viewOf(`${store.state.sessionId ?? ""}:${widget.id}`, widget) : undefined);
   let SolidView = $state<typeof import("./StudySolid.svelte").default>();
   let loading = $state(false), unavailable = $state(false);
   let dlg: HTMLDialogElement | undefined = $state(), opener: HTMLButtonElement | undefined = $state();
   let expanded = $state(false);
-  let revising = $state(false), change = $state("");
 
   async function loadSolid() {
     if (view) view.solid = true;
@@ -56,30 +67,28 @@
     dlg?.close();
   }
 
-  function submit() {
-    if (!ask?.tool || !view) return;
-    const text = orderAnswer(view.order);
-    store.sent[ask.tool] = { text, images: [], files: [] };
-    if (expanded) dlg?.close();
-    store.answer(ask, { value: text });
-  }
-  function revise(e: SubmitEvent) {
-    e.preventDefault();
-    const what = change.trim();
-    if (!what || !widget) return;
-    if (expanded) dlg?.close();
-    if (ask) store.answer(ask, { value: REVISE + what });
-    else void store.send(`Change the activity "${widget.title}": ${what}`);
-    change = ""; revising = false;
-  }
 </script>
 
 {#snippet body()}
   {#if widget && view}
-    {#if widget.kind === "plot"}
+    {#if widget.kind === "graph"}
+      <StudyGraph w={widget} bind:values={view.p} />
+    {:else if widget.kind === "surface"}
+      <StudySurface w={widget} bind:values={view.p} bind:yaw={view.yaw} bind:tilt={view.tilt} bind:a={view.a} bind:b={view.b} />
+    {:else if widget.kind === "map"}
+      <StudyMap w={widget} onexpand={expanded ? undefined : expand} />
+    {:else if widget.kind === "ledger"}
+      <StudyLedger w={widget} bind:s={view.work} {graded} bind:text bind:started />
+    {:else if widget.kind === "tree"}
+      <StudyTree w={widget} bind:s={view.work} {graded} bind:text bind:started />
+    {:else if widget.kind === "recall"}
+      <StudyRecall w={widget} bind:s={view.work} {graded} bind:text bind:started />
+    {:else if widget.kind === "steps"}
+      <StudySteps w={widget} bind:s={view.work} {graded} bind:text bind:started />
+    {:else if widget.kind === "compare"}
+      <StudyCompare w={widget} bind:s={view.work} />
+    {:else if widget.kind === "plot"}
       <StudyPlot family={widget.family} bind:a={view.a} bind:b={view.b} />
-    {:else if widget.kind === "order"}
-      <StudyOrder bind:items={view.order} label="Items to order" />
     {:else if SolidView && view.solid}
       <SolidView solid={widget.solid} radius={widget.radius} bind:slice={view.slice} bind:yaw={view.yaw} bind:tilt={view.tilt} />
     {:else if unavailable}
@@ -90,31 +99,15 @@
   {/if}
 {/snippet}
 
-{#snippet actions()}
-  {#if widget?.kind === "order"}
-    <div class="row">
-      {#if ask}<button type="button" class="primary small" onclick={submit}>Submit order</button>
-      {:else}<span class="tiny muted">This activity is closed. You can still arrange it.</span>{/if}
-      <button type="button" class="quiet small" aria-expanded={revising} onclick={() => (revising = !revising)}>Ask for a change</button>
-    </div>
-    {#if revising}
-      <form class="row" onsubmit={revise}>
-        <input bind:value={change} maxlength="500" aria-label="What should change in this activity?" placeholder="For example: harder, fewer steps, about photosynthesis" />
-        <button class="small" disabled={!change.trim()}>Send request</button>
-      </form>
-    {/if}
-  {/if}
-{/snippet}
-
 {#if widget}
+  <!-- Part of the reply, not a box beside it: a heading like the reply's own, then the live stage. -->
   <figure class="example">
     <figcaption class="top">
-      <span class="title">{widget.title}</span>
-      <button type="button" class="quiet tiny" bind:this={opener} aria-haspopup="dialog" onclick={expand}>Expand</button>
+      <span><span class="kicker">{graded ? "Your answer" : practice ? "Practice · not graded" : "Activity · not graded"}</span><span class="title">{widget.title}</span></span>
+      {#if !practice}<button type="button" class="quiet tiny" bind:this={opener} aria-haspopup="dialog" onclick={expand}>Expand</button>{/if}
     </figcaption>
-    <p>{widget.summary}</p>
-    {@render body()}
-    {@render actions()}
+    {#if widget.summary}<div class="summary"><Md text={widget.summary} inline /></div>{/if}
+    <div class="stage">{@render body()}</div>
   </figure>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape closes the dialog) -->
   <dialog class="expanded" bind:this={dlg} aria-label="{widget.title}, expanded" onclose={closed} onkeydown={keys}>
@@ -123,9 +116,8 @@
         <h2>{widget.title}</h2>
         <button type="button" class="quiet small" onclick={() => dlg?.close()}>Close <kbd>Esc</kbd></button>
       </div>
-      <p>{widget.summary}</p>
+      {#if widget.summary}<div class="summary"><Md text={widget.summary} inline /></div>{/if}
       {@render body()}
-      {@render actions()}
     {/if}
   </dialog>
 {:else}
@@ -133,14 +125,20 @@
 {/if}
 
 <style>
-  .example { margin: .85rem 0; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
-  .top { display: flex; align-items: center; gap: .5rem; }
+  .example { margin: 1.5rem 0 1.25rem; padding: 0; animation: rise .4s var(--ease) both; }
+  .summary { margin: .25rem 0 0; color: var(--muted); font-size: .95rem; }
+  .top { display: flex; align-items: baseline; gap: .5rem; }
   .top > :first-child { flex: 1; min-width: 0; }
-  .title, h2 { font: 600 1rem var(--display); margin: 0; }
+  .kicker { display: block; font: 400 .7rem var(--mono); color: var(--accent); margin-bottom: .15rem; }
+  .title, h2 { font: 400 1.35rem/1.2 var(--serif); margin: 0; color: var(--ink); }
+  /* The live part sits on the page's dot grid, framed by a hairline, so it reads as part of the lesson. */
+  .stage { margin-top: .75rem; padding: .9rem 1rem 1rem; border: 1px solid var(--line); border-radius: var(--r-lg, 1rem);
+    background: radial-gradient(circle, var(--dot) 1px, transparent 1.2px) 0 0 / 16px 16px, color-mix(in srgb, var(--surface) 60%, transparent); }
+  .stage > :first-child { margin-top: 0; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  :global([data-reduced-motion]) .example { animation: none; }
   p { margin: .35rem 0 0; }
   .widget-note { color: var(--muted); }
-  .row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .65rem; }
-  .row input { flex: 1; min-width: 12rem; }
   button.small:not(.quiet):not(.primary) { margin-top: .65rem; }
   .expanded { width: min(60rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); }
   .expanded::backdrop { background: rgb(0 0 0 / .55); }

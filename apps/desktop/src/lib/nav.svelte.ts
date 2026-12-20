@@ -52,12 +52,15 @@ class Nav {
     });
   }
   async go(d: -1 | 1) {
-    if (this.going) return;
+    if (this.going || store.opening !== null) return;
     const p = d < 0 ? this.h.back() : this.h.forward();
     if (!p) return;
     this.going = true;
     try {
-      if (p.session !== store.state.sessionFile) await store.openSession(p.session);
+      if (p.session !== store.state.sessionFile && !await store.openSession(p.session)) {
+        if (d < 0) this.h.forward(); else this.h.back();
+        return;
+      }
       browser.active = p.tab === "lesson" || browser.tabs.some(t => t.id === p.tab) ? p.tab : "lesson"; // a closed tab: its pane
       if (p.tab !== "lesson") browser.visible = true;
       store.view = p.view;
@@ -65,8 +68,10 @@ class Nav {
   }
 
   key(e: KeyboardEvent) {
-    const d = e.key === "BrowserBack" ? -1 : e.key === "BrowserForward" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-    if (!d) return false;
+    let d: -1 | 1;
+    if (e.key === "BrowserBack" || e.key === "ArrowLeft") d = -1;
+    else if (e.key === "BrowserForward" || e.key === "ArrowRight") d = 1;
+    else return false;
     const arrow = e.key.startsWith("Arrow");
     if (arrow && !(e.altKey && !e.ctrlKey && !e.shiftKey) && !(e.ctrlKey && !e.altKey && !e.shiftKey && !editable(e.target))) return false;
     e.preventDefault(); void this.go(d);

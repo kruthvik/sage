@@ -20,7 +20,7 @@
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => store.toast("Copied."), () => store.toast("Could not copy.", "warning"));
   const quote = (t: string) => t.trim().replace(/\s+/g, " ").slice(0, 600);
   function toComposer(text: string) {
-    store.draft = store.draft ? `${store.draft}\n${text}` : text;
+    if (text) store.draft = store.draft ? `${store.draft}\n${text}` : text;
     void tick().then(() => (document.querySelector('textarea[aria-label="Message"]') as HTMLTextAreaElement | null)?.focus());
   }
 
@@ -47,9 +47,10 @@
     } else if (sel.trim()) {
       const q = quote(sel);
       out.push(
-        { label: "Ask Sage about this…", icon: "?", run: () => toComposer(`/ask About "${q}": `) },
-        { label: "Explain this more simply", icon: "✦", run: () => store.send(`/ask Explain this more simply, with an example: "${q}"`) },
-        { label: "Quote in my message", icon: "❝", run: () => toComposer(`> ${q}\n`) },
+        // The same quote as the "Ask Sage" button (SelectionAsk.svelte): a normal message, never a /ask command.
+        { label: "Ask Sage about this…", icon: "?", run: () => { store.quote = q; toComposer(""); } },
+        { label: "Ask in a side chat…", icon: "◧", run: () => { store.sideDraft = `About this part of my lesson: "${q}"\n`; browser.showSideChat(); } },
+        { label: "Explain this more simply", icon: "✦", run: () => store.send(`> ${q}\n\nExplain this more simply, with an example.`) },
         { label: "Search the web", icon: "⌕", run: () => browser.open({ title: q.slice(0, 30), url: `https://duckduckgo.com/?q=${encodeURIComponent(q)}` }) },
         { label: "Copy", icon: "⧉", keys: "Ctrl+C", run: () => copy(sel) },
         "sep",
@@ -81,7 +82,7 @@
     if (row && !field) {
       const path = row.dataset.session!, title = row.dataset.title ?? "this session";
       out.push(
-        { label: "Open", icon: "↵", run: () => store.openSession(path) },
+        { label: "Open", icon: "↵", run: () => { void store.openSession(path); } },
         { label: "Rename", icon: "✎", run: () => { store.renaming = path; } },
         { label: "Duplicate", icon: "⧉", run: () => store.sessionAction("clone", path, `${title} (copy)`) },
         { label: "Copy name", icon: "❝", run: () => copy(title) },
@@ -93,7 +94,7 @@
     // The app-wide items only on empty space: on a message, a link or a session, the menu is about that thing.
     if (out.length) return out;
     out.push(
-      { label: "New session", icon: "＋", keys: "Ctrl+N", run: () => store.newSession() },
+      { label: "New session", icon: "＋", keys: "Ctrl+N", run: () => { void store.newSession(); } },
       { label: browser.visible ? "Hide side panel" : "Show side panel", icon: "◧", keys: "Ctrl+\\", run: () => { browser.visible = !browser.visible; } },
       { label: store.view === "settings" ? "Back to the lesson" : "Settings", icon: "⚙", keys: "Ctrl+,", run: () => { store.view = store.view === "settings" ? "chat" : "settings"; } },
     );
@@ -159,16 +160,16 @@
 <style>
   .menu {
     position: fixed; z-index: 100; min-width: 15rem; max-width: 22rem; padding: .35rem;
-    background: var(--surface); border: 1px solid var(--ink); border-radius: var(--r);
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
     box-shadow: var(--lift); animation: pop .12s ease-out; transform-origin: top left;
   }
   :global([data-reduced-motion]) .menu { animation: none; }
   @keyframes pop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
   button {
     display: flex; align-items: center; gap: .6rem; width: 100%; padding: .38rem .6rem; border: none; border-radius: .2rem;
-    background: transparent; font-weight: 500; font-size: .88rem; text-align: left; color: var(--ink);
+    background: transparent; font-weight: 500; font-size: .88rem; text-align: left; justify-content: flex-start; color: var(--ink);
   }
-  button:focus-visible, button:focus { outline: none; background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  button:focus-visible, button:focus { outline: none; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
   button:active:not(:disabled) { transform: none; }
   button.danger { color: var(--block); }
   .ic { width: 1.1rem; text-align: center; color: var(--muted); font-size: .85rem; }

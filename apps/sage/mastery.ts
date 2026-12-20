@@ -37,15 +37,20 @@ export interface Attempt {
   expected?: string;       // the rubric the tutor committed to before the answer
   graded?: string;         // the independent grader's one-line reason
   confidence?: string;     // how sure the learner said they were (the answer box's meter)
+  retestOf?: string;       // id of the confident miss or lucky guess this question re-tests (cram.ts retests)
+  concepts?: string[];     // the ideas it tests ("2.1" = topic 2, idea 1; graph.ts): the map's per-idea estimate
 }
 /** How a node is studied. teach: lesson → practice → final test. ptasd: preread → pretest → study the gaps → test again.
  *  drill: questions only, mistakes explained after each round, until the learner stops or reaches the goal accuracy.
- *  cram: taught first, but only what the exam tests, in its format. */
-export type Method = "teach" | "ptasd" | "drill" | "cram";
-export const METHODS: Method[] = ["teach", "ptasd", "drill", "cram"];
+ *  cram: taught first, but only what the exam tests, in its format.
+ *  selfpaced: the learner reads their own material, section by section; Sage asks closed-book questions on each section
+ *  and teaches only what they miss. */
+export type Method = "teach" | "ptasd" | "drill" | "cram" | "selfpaced";
+export const METHODS: Method[] = ["teach", "ptasd", "drill", "cram", "selfpaced"];
 export interface Node {
   method?: Method;         // this node only; default: the lesson's method
   title: string; needs?: number[]; done?: boolean;  // done = learner moved on (mastered or with gaps)
+  subtopics?: string[];                              // what the node covers, shown in the plan and on its map
   shortTermAt?: string;                              // when short-term mastery was first reached
   finalPassedAt?: string; finalFailedAt?: string;    // latest final-test outcome
   // Lesson checks ("are you following?"): not mastery evidence; `followed` is an independent judge's verdict against key points set beforehand.
@@ -89,10 +94,15 @@ export function nodeGaps(node: Node, attempts: Attempt[], index: number, strictn
   return gaps.length || node.finalPassedAt ? gaps : [FINAL_GAP];
 }
 
-/** Mark a node mastered (short-term) and schedule its first delayed review. */
-export function master(node: Node, at: string, useFsrs: boolean) {
+/** How a lesson's mastered nodes come back later: FSRS (remember for weeks), the fixed 1/3/7… schedule, or not at all
+ *  (a one-time lesson for an exam in days: a review after the exam is useless; cram.ts examSoon). */
+export type Reviews = "fsrs" | "fixed" | "none";
+
+/** Mark a node mastered (short-term) and schedule its first delayed review, if the lesson has reviews. */
+export function master(node: Node, at: string, reviews: Reviews) {
   node.shortTermAt = at;
-  node.review = schedule(undefined, true, new Date(at), useFsrs);
+  if (reviews === "none") { delete node.review; return `Short-term mastery reached for "${node.title}".`; }
+  node.review = schedule(undefined, true, new Date(at), reviews === "fsrs");
   return `Short-term mastery reached for "${node.title}". First review on ${node.review.due.slice(0, 10)}.`;
 }
 
@@ -112,15 +122,15 @@ export function level(node: Node, attempts: Attempt[], index: number): Level {
 }
 
 /** Called after every graded attempt. Mutates the node; returns a note for the tutor when something changed. */
-export function update(node: Node, attempts: Attempt[], index: number, attempt: Attempt, useFsrs: boolean, strictness: Strictness = "normal"): string | undefined {
+export function update(node: Node, attempts: Attempt[], index: number, attempt: Attempt, reviews: Reviews, strictness: Strictness = "normal"): string | undefined {
   const now = new Date(attempt.at);
   if (!node.shortTermAt) {
     if (shortTermGaps(attempts, index, strictness).length) return undefined;
-    return node.finalPassedAt ? master(node, attempt.at, useFsrs) : `Practice evidence for "${node.title}" is complete: run its final test now (final_test action=start).`;
+    return node.finalPassedAt ? master(node, attempt.at, reviews) : `Practice evidence for "${node.title}" is complete: run its final test now (final_test action=start).`;
   }
-  if (!attempt.review || !node.review) return undefined;
+  if (!attempt.review || !node.review || reviews === "none") return undefined;
   const passed = !attempt.supported && (attempt.score ?? 0) >= PASS;
-  node.review = schedule(node.review, passed, now, useFsrs);
+  node.review = schedule(node.review, passed, now, reviews === "fsrs");
   if (!passed) return `Review missed on "${node.title}": long-term progress reset, next review ${node.review.due.slice(0, 10)}. Briefly re-teach the gap.`;
   return longTermMastered(node, attempts, index) ? `Long-term mastery reached for "${node.title}".` : `Review passed on "${node.title}"; next review ${node.review.due.slice(0, 10)}.`;
 }

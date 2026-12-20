@@ -54,6 +54,18 @@ test("review lifecycle: nothing reaches a model before accept + sharing consent;
   expect(s.list()[0]!.status).toBe("removed");
 });
 
+test("legacy import preserves long paragraphs and their location", () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const store = new SourceStore(ledger);
+    const text = "word ".repeat(500) + "closing definition";
+    const source = store.add(intakeText("Notes", text));
+    const excerpts = store.spans(source.sourceId);
+    expect(excerpts.every(e => e.locator === "L1–1")).toBe(true);
+    expect(excerpts.map(e => e.text).join(" ")).toBe(text);
+  } finally { ledger.close(); }
+});
+
 test("only YouTube video URLs are treated as YouTube", () => {
   expect(youtubeId("https://www.youtube.com/watch?v=arj7oStGLkU")).toBe("arj7oStGLkU");
   expect(youtubeId("https://youtu.be/arj7oStGLkU")).toBe("arj7oStGLkU");

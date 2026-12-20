@@ -31,7 +31,7 @@ From `apps/desktop`:
 bun run tauri build --ci --no-sign --bundles nsis -- --locked
 ```
 
-Find the installer under `apps/desktop/src-tauri/target/release/bundle/nsis/`. The sidecar build copies only the tutor files listed in `apps/desktop/scripts/sidecar.ts` and installs its dependencies in a temporary folder.
+Find the installer under `apps/desktop/src-tauri/target/release/bundle/nsis/`. The sidecar build copies only the tutor files listed in `apps/desktop/scripts/sidecar.ts`. It installs from `apps/desktop/scripts/tutor.bun.lock` in a temporary folder. When tutor dependencies change, regenerate that lockfile with `bun install --lockfile-only` beside a standalone copy of `apps/sage/package.json`.
 
 Inspect the bundled files before upload. Install on a fresh Windows x64 machine without Bun or Pi. Verify that Sage opens, starts the tutor, and creates an empty session list. Test sign-in, one tutoring exchange, restart, and uninstall with a disposable account. Disclose any signing or SmartScreen limits.
 

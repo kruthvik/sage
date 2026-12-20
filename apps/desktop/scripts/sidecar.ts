@@ -48,13 +48,14 @@ const stage = mkdtempSync(join(tmpdir(), "sage-tutor-"));
 try {
   // Copy only release inputs. A local .json or .md file must not enter the installer.
   const source = [
-    "accounts.ts", "activities.ts", "board.ts", "brain-template.md", "builder.ts", "bundle.ts", "cram.ts", "forms.ts",
-    "learner.ts", "lesson.ts", "mastery.ts", "package.json", "prompts.ts", "resources.ts", "sage.ts", "sources.ts",
-    "studio.ts", "study-widgets.ts", "templates.ts", "tools.ts", "tutor.md",
+    "accounts.ts", "activities.ts", "answer-fields.ts", "board.ts", "brain-template.md", "builder.ts", "bundle.ts", "context.ts", "cram.ts", "expr.ts", "forms.ts", "graph.ts", "resource-kinds.ts", "poster.ts", "poster-sample.ts", "resource-prompts.ts",
+    "anki.ts", "host-packages.ts", "images.ts", "learner.ts", "lesson.ts", "mastery.ts", "package.json", "page-kit.ts", "prompts.ts", "resources.ts", "sage.ts", "sources.ts",
+    "side-chat.ts", "practice.ts", "studio.ts", "study-widgets.ts", "widget-practice.ts", "board-icons.ts", "templates.ts", "title.ts", "tools.ts", "tutor.md",
   ];
   for (const f of source) cpSync(join(sage, f), join(stage, f));
-  console.log("sidecar: installing the tutor's packages");
-  const install = sh([process.execPath, "install"], stage); // the runtime updater needs the resulting bun.lock
+  cpSync(join(import.meta.dir, "tutor.bun.lock"), join(stage, "bun.lock"));
+  console.log("sidecar: installing the tutor's locked packages");
+  const install = sh([process.execPath, "install", "--frozen-lockfile"], stage);
   if (!install.ok || !existsSync(join(stage, "node_modules/@earendil-works/pi-coding-agent"))) fail(`bun install failed:\n${install.out}`);
   console.log(`sidecar: removed ${prune(join(stage, "node_modules"))} MB of source maps and type files`);
 

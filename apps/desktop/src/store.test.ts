@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vitest";
 import { store } from "./lib/store.svelte.ts";
 
-const feed = (...rs: object[]) => rs.forEach(r => store.pi.receive(JSON.stringify(r)));
+const feed = (...rs: object[]) => { for (const r of rs) store.pi.receive(JSON.stringify(r)); };
 
 test("rebuilds a streamed assistant message, then keeps the final one", () => {
   feed(
@@ -72,6 +72,24 @@ test("a tutor question waits behind Start; its follow-up and intake dialogs do n
   store.prefs.holdQuestions = true; store.dialogs.length = 0;
 });
 
+test("a question asked again on return shows inside the reply that asked it, and writing to Sage sets it aside", async () => {
+  store.dialogs.length = 0;
+  const tools = store.tools; store.tools = {};
+  store.messages = [
+    { role: "user", content: "teach me" },
+    { role: "assistant", content: [{ type: "text", text: "Inventory…" }, { type: "toolCall", id: "c9", name: "lesson_check", arguments: { question: "Find the balance." } }] },
+    { role: "toolResult", toolCallId: "c9", content: [{ type: "text", text: "Operation aborted" }], isError: true },
+  ] as any;
+  (store as any).resuming = true;
+  feed({ type: "extension_ui_request", id: "r1", method: "editor", title: "Quick check (not graded):\nFind the balance." });
+  expect(store.dialogs.at(-1)).toMatchObject({ ask: true, tool: "c9" }); // in place, not a loose card at the bottom
+  const call = vi.spyOn(store.pi, "call").mockResolvedValue({ steering: [], followUp: [] } as any);
+  store.status = { state: "ready" } as any;
+  await store.send("give me a different question");
+  expect(store.dialogs).toHaveLength(0); // set aside: it does not come back after the next reply
+  call.mockRestore(); store.messages = []; store.pending = null; store.starting = false; store.tools = tools;
+});
+
 test("markdown: callouts get their own block; hidden source notes never show", async () => {
   const { md } = await import("./lib/md.ts");
   const html = md("> [!IMPORTANT]\n> Assets = Liabilities + Equity\n\nAccruals match revenue to its period. <!-- src: ch4.pdf p.12 -->");
@@ -102,44 +120,45 @@ test("a graded answer shows a verdict; a silent test answer does not", () => {
   expect(store.verdict).toBeNull();
 });
 
-test("while a question waits, messages go to Sage on the side; Start waits for the answer", async () => {
+test("writing to Sage while a question waits sets the question aside: the turn stops, then the message goes to Sage", async () => {
   const sent: any[] = [];
   const realCall = store.pi.call.bind(store.pi);
   const realSend = store.pi.send.bind(store.pi);
-  store.pi.call = (async (c: any) => { sent.push(c); return {}; }) as any;
+  store.pi.call = (async (c: any) => { sent.push(c); return c.type === "clear_queue" ? { steering: [], followUp: [] } : {}; }) as any;
   store.pi.send = (async () => {}) as any;
   store.status = { state: "ready" } as any;
-  store.side = [];
   feed({ type: "tool_execution_start", toolCallId: "q9", toolName: "quiz", args: {} },
     { type: "extension_ui_request", id: "d9", method: "select", title: "Cash sale?", options: ["Dr Cash", "Cr Cash"] });
-  await store.send("what does Dr mean?");
-  expect(sent.at(-1).message).toMatch(/^\/sage-side \{/);
-  expect(JSON.parse(sent.at(-1).message.slice(11))).toMatchObject({ q: "what does Dr mean?", pending: "Cash sale?\n1. Dr Cash\n2. Cr Cash" });
-  expect(store.sideBusy).toBe(true);
-  feed({ type: "extension_ui_request", id: "w", method: "setWidget", widgetKey: "sage-side", widgetLines: [JSON.stringify({ id: store.side[0]!.id, a: "Debit: the left side." })] });
-  expect(store.sideBusy).toBe(false);
-  expect(store.side[0]!.a).toBe("Debit: the left side.");
   expect(store.dialogs[0]!.tool).toBe("q9"); // the card shows inside the reply that asked it
-  store.answer(store.dialogs[0]!, { value: "Dr Cash" });
-  expect(store.side).toHaveLength(1); // still on screen until the tutor has it as a chat message
-  feed({ type: "message_end", message: { role: "custom", customType: "sage-side", display: false, content: "…", details: { q: "what does Dr mean?", a: "Debit: the left side." } } });
-  expect(store.side).toHaveLength(0);
+  await store.send("what does Dr mean?");
+  expect(sent.map(c => c.type)).toEqual(["clear_queue", "abort", "prompt"]);
+  expect(sent.at(-1).message).toBe("what does Dr mean?");
+  expect(store.dialogs).toEqual([]); // set aside: its card shows that in the reply (AskedCard)
+  store.pending = null; store.starting = false;
   store.pi.call = realCall; store.pi.send = realSend;
 });
 
-test("a statement asking for help does not close a waiting assessment", async () => {
-  const call = vi.spyOn(store.pi, "call").mockResolvedValue({});
+test("writing while a practice set waits sets it aside and sends the message; during a test the message stays in the box", async () => {
+  const call = vi.spyOn(store.pi, "call").mockImplementation(async (c: any) => c.type === "clear_queue" ? { steering: [], followUp: [] } : {});
   const send = vi.spyOn(store.pi, "send").mockResolvedValue(undefined);
-  store.status = { state: "ready" };
+  store.status = { state: "ready" }; store.draft = "";
   try {
+    // 2026-12-14: chat goes on, and the set waits for Back to the questions (Chat.svelte, apps/sage/lesson.ts parkedSet).
     feed({ type: "extension_ui_request", id: "assessment-help", method: "input", title: "Sage form\nRound", placeholder: '{"questions":[]}' });
     await store.send("I'm confused about question 2");
-    expect(store.dialogs.find(d => d.id === "assessment-help")).toMatchObject({ ask: true, prefill: '{"questions":[]}' });
-    expect(call).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("/sage-side ") }));
+    expect(call.mock.calls.map(c => (c[0] as any).type)).toEqual(["clear_queue", "abort", "prompt"]);
+    expect(store.draft).toBe("");
+    store.dialogs = []; store.pending = null; store.starting = false; call.mockClear();
+    // A test gives no help while it runs.
+    feed({ type: "extension_ui_request", id: "assessment-test", method: "input", title: "Sage form\nFinal test", placeholder: '{"questions":[],"test":true}' });
+    await store.send("is question 2 about ser?");
+    expect(call).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+    expect(store.dialogs.find(d => d.id === "assessment-test")).toBeTruthy();
+    expect(store.draft).toBe("is question 2 about ser?");
   } finally {
-    store.dialogs = store.dialogs.filter(d => d.id !== "assessment-help");
-    store.side = [];
+    store.dialogs = []; store.pending = null; store.starting = false;
+    store.draft = "";
     call.mockRestore(); send.mockRestore();
   }
 });
@@ -177,20 +196,20 @@ test("a question under a whiteboard goes to Sage with the reply and the step; th
   store.pi.call = realCall;
 });
 
-test("an activity's page waits for Start; a sign-in prompt is marked for Settings", async () => {
+test("an activity's page belongs to its card, never the side pane; a sign-in prompt is marked for Settings", async () => {
   const { browser } = await import("./lib/browser.svelte.ts");
   const opened: any[] = [];
   const realOpen = browser.open.bind(browser);
   browser.open = (async (p: any) => { opened.push(p); }) as any;
   store.dialogs = []; store.prefs.holdQuestions = true;
   feed({ type: "tool_execution_start", toolCallId: "a1", toolName: "activity", args: {} },
-    { type: "extension_ui_request", id: "pw", method: "setWidget", widgetKey: "sage-browser", widgetLines: [JSON.stringify({ title: "Order", file: "x.html" })] },
+    { type: "extension_ui_request", id: "pw", method: "setWidget", widgetKey: "sage-browser", widgetLines: [JSON.stringify({ title: "Order", file: "x.html", activityId: "activity-1", toolCallId: "a1" })] },
     { type: "extension_ui_request", id: "da", method: "editor", title: "Put them in order" });
   expect(opened).toHaveLength(0);
   const d = store.dialogs.find(x => x.id === "da")!;
   expect(d).toMatchObject({ held: true, tool: "a1", page: { title: "Order" } });
   store.startQuestion(d);
-  expect(opened).toMatchObject([{ title: "Order" }]);
+  expect(opened).toHaveLength(0); // ActivityFrame.svelte shows it inside the card
   feed({ type: "extension_ui_request", id: "li", method: "input", title: "Sign in · Anthropic: Paste the code" });
   expect(store.dialogs.find(x => x.id === "li")).toMatchObject({ auth: true, ask: false });
   feed({ type: "extension_ui_request", id: "wa", method: "setWidget", widgetKey: "sage-auth", widgetLines: [JSON.stringify({ providers: [], busy: "", step: {} })] });
@@ -204,4 +223,18 @@ test("a stale-ctx extension error after a session switch shows no toast; other e
   expect(store.toasts).toEqual([]);
   feed({ type: "extension_error", extensionPath: "C:/x/ext/notes.ts", event: "agent_end", error: "boom" });
   expect(store.toasts.map(t => t.text)).toEqual(["An extension failed (notes.ts, agent_end): boom"]);
+});
+
+test("a message Sage rejects goes back into the empty box", async () => {
+  const realCall = store.pi.call.bind(store.pi);
+  store.pi.call = (async () => { throw new Error("No API key found for the selected model."); }) as any;
+  store.status = { state: "ready" } as any;
+  store.dialogs = []; store.draft = "";
+  await store.send("What is a derivative?");
+  expect(store.draft).toBe("What is a derivative?");
+  expect(store.pending).toBeNull();
+  store.draft = "";
+  await store.send("/sage-state"); // app commands never land in the box
+  expect(store.draft).toBe("");
+  store.pi.call = realCall;
 });

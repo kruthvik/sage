@@ -15,6 +15,8 @@
   let text = $state<HTMLDivElement>();
   let pdfjs: typeof import("pdfjs-dist");
   let searchId = 0;
+  // Sage opened this source at a page (open_source): go there once the document is loaded.
+  $effect(() => { const want = tab.page; if (want && pdf) page = Math.min(Math.max(1, want), pdf.numPages); });
 
   $effect(() => {
     const file = tab.file, src = tab.src;
@@ -24,7 +26,7 @@
       pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = worker;
       const bytes = isTauri()
-        ? await (await import("@tauri-apps/api/core")).invoke<ArrayBuffer>("read_study_pdf", { path: file })
+        ? await (await import("@tauri-apps/api/core")).invoke<ArrayBuffer>("read_study_file", { path: file })
         : await fetch(src).then(r => { if (!r.ok) throw new Error("PDF unavailable"); return r.arrayBuffer(); });
       if (disposed) return;
       loading = pdfjs.getDocument({ data: new Uint8Array(bytes) });

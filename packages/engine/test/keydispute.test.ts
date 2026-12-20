@@ -13,19 +13,19 @@ function driver(budget: number) {
 const fitOf = (fx: Effect[]) => (fx.find(f => f.kind === "plan_fit") as Extract<Effect, { kind: "plan_fit" }> | undefined)?.fit;
 
 test("plan fit is estimated from the gate and shows extend / merge / Speed-up when over budget", () => {
-  const d = driver(30);
+  const d = driver(40);
   const fit = fitOf(d.go({ type: "plan_proposed", plan }, "role"))!;
   expect(fit.fits).toBe(false);
-  expect(fit.estMin).toBe(38); // per node: (execution 2 + selection 1 + changed 2.5 + prime 2 + chunk 1.5) × 1.2 + 5 check items × 1.5
-  expect(fit.speedUpMin).toBe(26);
+  expect(fit.estMin).toBe(50); // per node: (execution 2 + selection 1 + changed 2.5 + prime 2 + chunk 1.5) × 1.9 + 5 check items × 1.5
+  expect(fit.speedUpMin).toBe(36);
   expect(fit.mergeGroups).toEqual([["n1", "n2"]]);
-  expect(fit.text).toContain("extend time to 38 min");
-  expect(d.s.plan!.nodes[0]!.estMinutes).toBe(19);
+  expect(fit.text).toContain("extend time to 50 min");
+  expect(d.s.plan!.nodes[0]!.estMinutes).toBe(25);
   expect(fitOf(d.go({ type: "pace_set", pace: "speed_up" }, "learner"))!.fits).toBe(true);
   d.go({ type: "pace_set", pace: "normal" }, "learner");
   const merged = fitOf(d.go({ type: "plan_nodes_merged", nodeIds: ["n1", "n2"] }, "learner"))!;
   expect(d.s.plan!.nodes.map(n => [n.id, n.subskills.map(x => x.id)])).toEqual([["n1", ["s1", "s2"]]]);
-  expect(merged.estMin).toBe(30);
+  expect(merged.estMin).toBe(42);
   expect(fitOf(d.go({ type: "time_extended", minutes: 10 }, "learner"))!.fits).toBe(true);
   expect(() => d.go({ type: "plan_nodes_merged", nodeIds: ["n1", "nope"] }, "learner")).toThrow(/known nodes/);
 });

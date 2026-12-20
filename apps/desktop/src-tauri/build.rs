@@ -27,7 +27,9 @@ fn main() {
         "delete_session",
         "open_pi_terminal",
         "source_reader",
-        "read_study_pdf",
+        "read_study_file",
+        "save_recap_audio",
+        "read_image",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to build Sage Tauri permissions");

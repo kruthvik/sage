@@ -9,9 +9,9 @@ const katexCss = readFileSync(join(KATEX, "katex.min.css"), "utf8").replace(/src
   (_, f: string) => `src:url(data:font/woff2;base64,${readFileSync(join(KATEX, "fonts", `${f}.woff2`)).toString("base64")}) format("woff2")`);
 const KATEX_HEAD = `<style>${katexCss}</style><script>${readFileSync(join(KATEX, "katex.min.js"), "utf8")}</script><script>${readFileSync(join(KATEX, "contrib", "auto-render.min.js"), "utf8")}</script>`;
 
-/** Client maths: $…$ counts only when it holds a command, ^, _ or braces (same rule as packages/exports/src/latex.ts), so "$500 and $200" stays text. */
+/** Client maths: $…$ counts when it holds a command, ^, _ or braces, or has no space just inside either $ (same rule as packages/exports/src/latex.ts), so "$500 and $200" stays text. */
 export const MATH_JS = String.raw`function dollars(s){const re=/\$\$[\s\S]+?\$\$|(?<![\\$\p{N}])\$([^$\n]+?)\$(?!\p{N})/gu;let o='',last=0,m;
- while((m=re.exec(s))){if(m[1]===undefined)continue;if(!/\\[a-zA-Z]|[\^_{]/.test(m[1])){re.lastIndex=m.index+1;continue}o+=s.slice(last,m.index)+'\\('+m[1]+'\\)';last=re.lastIndex}return o+s.slice(last)}
+ while((m=re.exec(s))){if(m[1]===undefined)continue;if(!/\\[a-zA-Z]|[\^_{]|^\S(?:.*\S)?$/.test(m[1])){re.lastIndex=m.index+1;continue}o+=s.slice(last,m.index)+'\\('+m[1]+'\\)';last=re.lastIndex}return o+s.slice(last)}
 function math(el){if(!window.renderMathInElement)return;const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
  for(let t;(t=w.nextNode());)if(t.nodeValue.includes('$')&&!t.parentElement.closest('textarea,option,pre,code'))t.nodeValue=dollars(t.nodeValue);
  renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false})}`;

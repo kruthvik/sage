@@ -22,11 +22,21 @@ export function toSpans(parts: Part[]): Part[] {
   const out: Part[] = [];
   for (const p of parts) {
     let cur = "";
+    const flush = () => { if (cur.trim()) out.push({ locator: p.locator, text: cur.trim() }); cur = ""; };
     for (const line of p.text.replace(/\r\n?/g, "\n").split("\n")) {
-      if (cur && cur.length + line.length + 1 > SPAN_CHARS) { out.push({ locator: p.locator, text: cur.trim() }); cur = ""; }
-      cur += (cur ? "\n" : "") + line.slice(0, SPAN_CHARS * 2);
+      if (cur && cur.length + line.length + 1 > SPAN_CHARS) flush();
+      let rest = line;
+      while (rest.length > SPAN_CHARS) {
+        const gap = rest.lastIndexOf(" ", SPAN_CHARS);
+        let cut = gap > 0 ? gap : SPAN_CHARS;
+        if (/[\uD800-\uDBFF]/.test(rest[cut - 1]!)) cut--; // keep a Unicode surrogate pair together
+        cur = rest.slice(0, cut);
+        flush();
+        rest = rest.slice(cut);
+      }
+      cur += (cur ? "\n" : "") + rest;
     }
-    if (cur.trim()) out.push({ locator: p.locator, text: cur.trim() });
+    flush();
   }
   return out;
 }

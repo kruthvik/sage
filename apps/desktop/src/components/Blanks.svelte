@@ -1,6 +1,7 @@
 <script lang="ts">
   // A fill-in-the-blanks passage (apps/sage/forms.ts "blanks"): [[ ]] is a gap to type into, [[a|b|c]] a drop-down.
   let { text, fills = $bindable([]), label }: { text: string; fills?: string[]; label: string } = $props();
+  import Md from "./Md.svelte";
   // Even parts are text, odd parts are gap specs.
   const parts = $derived(text.split(/\[\[([^\]]*)\]\]/));
   const gaps = $derived(parts.filter((_, i) => i % 2).map(spec => spec.split("|").map(s => s.trim()).filter(Boolean)));
@@ -9,7 +10,7 @@
 
 <div class="blanks" role="group" aria-label={label}>
   {#each parts as part, i}
-    {#if i % 2 === 0}<span class="t">{part}</span>
+    {#if i % 2 === 0}<span class="t"><Md text={part} inline /></span>
     {:else}
       {@const k = (i - 1) / 2}
       {#if gaps[k]!.length > 1}

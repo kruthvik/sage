@@ -13,10 +13,10 @@ export async function openUrl(url: string) {
   const { openUrl } = await import("@tauri-apps/plugin-opener");
   await store.run(openUrl(url));
 }
-export async function pickFiles(): Promise<string[]> {
+export async function pickFiles(defaultPath?: string): Promise<string[]> {
   if (!isTauri()) { const p = prompt("File path (absolute)"); return p ? [p] : []; }
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: true });
+  const r = await open({ multiple: true, ...(defaultPath ? { defaultPath } : {}) });
   return Array.isArray(r) ? r : r ? [r] : [];
 }
 /** Runs `sage update` or `sage pi <args>` through the shell. */

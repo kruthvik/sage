@@ -1,4 +1,4 @@
-// Every constant cites its docs/RESEARCH_MAP.md row. ED-* rows are owner-approved engineering defaults (2026-11-07 onward), not research findings, except ED-30, which awaits the owner's session data.
+// Every constant cites its docs/RESEARCH_MAP.md row. ED-* rows are owner-approved engineering defaults (2026-11-07 onward), not research findings.
 import type { Dimension, Mode, Pace, SubSkill } from "../../core/src/types.ts";
 
 export const POLICY_VERSION = "v4.0";           // not a pedagogical value: the policy label stored with ledger events
@@ -60,10 +60,12 @@ export const ACTIVITY_EVIDENCE: Record<string, Dimension[]> = {
   ordering: ["acquisition"], matching: ["acquisition"], contrasting_cases: ["selection", "explanation"],
 };
 
-// ED-30 (engineering estimate, 2026-11-07; recalibrate from real sessions): learner minutes per independent item by the
-// dimension it evidences, per teaching chunk and per node-check item, and a factor for failed attempts and retries.
-// The plan-fit estimate (pacing.ts) is built from these and the gate itself (required dimensions, K, prime, node check size).
+// ED-30 (owner-approved 2026-12-05): learner minutes per independent item by the dimension it evidences, per teaching
+// chunk and per node-check item, and a factor for failed attempts and retries. The plan-fit estimate (pacing.ts) is built
+// from these and the gate itself (required dimensions, K, prime, node check size).
 export const ITEM_MIN: Record<Dimension, number> = { recall: 1, acquisition: 1, selection: 1, explanation: 2, execution: 2, changed_application: 2.5, retention: 1 };
 export const CHUNK_MIN = 1.5;
 export const CHECK_ITEM_MIN = 1.5;
-export const RETRY_FACTOR = 1.2;
+// Recalibrated 2026-12-05 from 1.2: passed nodes took 1.93× the estimated attempts over 17 eval nodes (eval/GATE_LOAD.md),
+// and the one timed node in the owner's own lessons took 15 answers in 23 min (~1.5 min each, in line with ITEM_MIN).
+export const RETRY_FACTOR = 1.9;

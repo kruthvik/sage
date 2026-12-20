@@ -1,5 +1,6 @@
 <script lang="ts">
   // The "order" activity inline (apps/sage/study-widgets.ts): moving items is local; only Submit sends an answer.
+  import Md from "./Md.svelte";
   let { items = $bindable(), label }: { items: string[]; label: string } = $props();
   let list: HTMLOListElement | undefined = $state();
   function move(i: number, by: number, e: Event) {
@@ -16,7 +17,7 @@
   {#each items as item, i (item)}
     <li>
       <span class="n" aria-hidden="true">{i + 1}</span>
-      <span class="item">{item}</span>
+      <span class="item"><Md text={item} inline /></span>
       <button type="button" class="quiet small" data-dir="up" aria-label="Move “{item}” up" disabled={i === 0} onclick={e => move(i, -1, e)}>↑</button>
       <button type="button" class="quiet small" data-dir="down" aria-label="Move “{item}” down" disabled={i === items.length - 1} onclick={e => move(i, 1, e)}>↓</button>
     </li>

@@ -50,11 +50,11 @@ function mathToUnicode(m: string, subscripts: boolean): string {
 
 export { mathToUnicode };
 export interface MathSpan { tex: string; display: boolean }
-const isMath = (x: string) => /\\[a-zA-Z]|[\^_{]/.test(x);
-const DELIM = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\p{N}])\$([^$\n]+?)\$(?!\p{N})/gu;
+const isMath = (x: string) => /\\[a-zA-Z]|[\^_{]|^\S(?:.*\S)?$/.test(x);
+const DELIM = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\p{N}])\$((?:\\.|[^$\n\\])+?)\$(?!\p{N})/gu; // \$ inside maths is a literal dollar, never the closer
 
-/** Splits prose into text and delimited maths ($$…$$ and \[…\] are display; \(…\) and $…$ inline). A $…$ pair is maths only when
- * it holds a command, ^, _ or braces, so "$500 and $200" stays text; the scan then resumes one character on, so a dollar amount
+/** Splits prose into text and delimited maths ($$…$$ and \[…\] are display; \(…\) and $…$ inline). A $…$ pair is maths when
+ * it holds a command, ^, _ or braces, or has no space just inside either $ ($x$), so "$500 and $200" stays text; the scan then resumes one character on, so a dollar amount
  * can't swallow the opening $ of real maths later in the line. */
 export function splitMath(text: string): (string | MathSpan)[] {
   const out: (string | MathSpan)[] = []; let last = 0, m: RegExpExecArray | null;

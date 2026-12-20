@@ -11,11 +11,11 @@
   },
   "app": {
     "windows": [
-      { "title": "Sage", "width": 1280, "height": 840, "minWidth": 720, "minHeight": 520, "backgroundColor": "#f6f3ed", "dragDropEnabled": true, "decorations": false, "resizable": true, "shadow": true, "maximized": true }
+      { "title": "Sage", "width": 1280, "height": 840, "minWidth": 720, "minHeight": 520, "backgroundColor": "#08090c", "dragDropEnabled": true, "decorations": false, "resizable": true, "shadow": true, "maximized": true }
     ],
     "security": {
-      "assetProtocol": { "enable": true, "scope": ["$HOME/.sage/study/**"] },
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost asset: http://asset.localhost https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; frame-src 'self' blob: asset: http://asset.localhost https: http:; object-src 'none'"
+      "assetProtocol": { "enable": true, "scope": ["$HOME/.sage/study/**", "$HOME/.sage/sources/**"] },
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; frame-src 'self' blob: asset: http://asset.localhost https: http:; object-src 'none'"
     }
   },
   "bundle": {

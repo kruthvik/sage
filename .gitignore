@@ -86,3 +86,12 @@ packages/sources/test/fixtures/local/
 # the desktop app's dev sidecar bundle (apps/desktop/src-tauri/src/lib.rs)
 apps/sage/sage.min.js
 apps/sage/worker.js
+
+# local agent workspace, critique notes and browser-test caches
+/.ai/
+/CLAUDE.md
+**/.playwright-cli/
+apps/desktop/@
+apps/desktop/critiques/
+apps/desktop/CRITIQUES.md
+*.tmp.ts

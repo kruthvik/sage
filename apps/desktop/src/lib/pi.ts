@@ -1,8 +1,10 @@
 // Pi RPC client (pi-coding-agent docs/rpc.md). Sage runs as `sage --rpc`; this file only moves JSON lines.
 // Tauri: Rust pipes stdio (`pi_send` command, `pi` event). Browser dev: the Vite plugin exposes /__pi (SSE + POST).
 
-export type Rec = Record<string, any>;
-export type Status = { state: "starting" } | { state: "ready" } | { state: "exited"; code?: number | null; log: string };
+// Pi extension records have open, extension-defined fields. Validate at the consumer.
+type ExtensionField = any;
+export type Rec = Record<string, ExtensionField>;
+export type Status = { state: "starting" } | { state: "ready"; notice?: string | null } | { state: "exited"; code?: number | null; log: string };
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -21,15 +23,19 @@ async function tauriTransport(onLine: (l: string) => void, onStatus: (s: Status)
   return { send: line => invoke("pi_send", { line }), restart: () => invoke("sidecar_restart") };
 }
 
-function devTransport(onLine: (l: string) => void, onStatus: (s: Status) => void): Transport {
-  const es = new EventSource("/__pi");
+async function devTransport(onLine: (l: string) => void, onStatus: (s: Status) => void): Promise<Transport> {
+  const auth = await fetch("/__pi_token", { mode: "same-origin" });
+  if (!auth.ok) throw new Error(`Sage dev bridge authorization failed (${auth.status})`);
+  const token = await auth.text();
+  const es = new EventSource(`/__pi?token=${encodeURIComponent(token)}`);
   es.onopen = () => onStatus({ state: "ready" });
   es.onmessage = m => onLine(m.data);
   es.onerror = () => onStatus({ state: "exited", log: "Lost the dev bridge (/__pi). Is `bun run dev` still running?" });
-  return {
-    send: async line => { await fetch("/__pi", { method: "POST", body: line }); },
-    restart: async () => { await fetch("/__pi?restart=1", { method: "POST" }); },
+  const post = async (url: string, body?: string) => {
+    const response = await fetch(url, { method: "POST", mode: "same-origin", headers: { "x-sage-dev-token": token }, body });
+    if (!response.ok) throw new Error(`Sage dev bridge request failed (${response.status})`);
   };
+  return { send: line => post("/__pi", line), restart: () => post("/__pi?restart=1") };
 }
 
 export class Pi {
@@ -42,11 +48,13 @@ export class Pi {
   async connect() {
     const line = (l: string) => this.receive(l);
     const status = (s: Status) => {
-      if (s.state === "exited") for (const p of this.pending.values()) p.rej(new Error("Sage stopped"));
-      if (s.state !== "ready") this.pending.clear();
+      if (s.state !== "ready") {
+        for (const p of this.pending.values()) p.rej(new Error(s.state === "exited" ? "Sage stopped" : "Sage is restarting"));
+        this.pending.clear();
+      }
       this.onStatus(s);
     };
-    this.t = isTauri() ? await tauriTransport(line, status) : devTransport(line, status);
+    this.t = await (isTauri() ? tauriTransport(line, status) : devTransport(line, status));
   }
 
   /** Send a command and wait for its `response`. Rejects with Pi's error text on `success: false`. */

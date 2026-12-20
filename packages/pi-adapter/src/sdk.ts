@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { sagePaths } from "../../core/src/paths.ts";
 
 export const PI_PACKAGE = "@earendil-works/pi-coding-agent";
-export const PI_PINNED = "1.5.0";
+export const PI_PINNED = "1.8.0";
 export type PiSdk = typeof import("@earendil-works/pi-coding-agent");
 export type SagePaths = ReturnType<typeof sagePaths>;
 export interface PiSelection { install: string; version: string; previous?: { install: string; version: string } }

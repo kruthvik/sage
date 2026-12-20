@@ -32,10 +32,11 @@
   }
 
   async function act(kind: "install" | "remove", name: string) {
+    if (!confirm(`${kind === "install" ? "Install" : "Remove"} ${name}?${kind === "install" ? " It runs with your permissions." : ""} Sage restarts afterwards${store.busy ? ", which stops the current reply" : ""}.`)) return;
     busy = name; log = "";
     const r = await sageCli(["pi", kind, `npm:${name}`]);
     busy = "";
-    if (!r) return;
+    if (!r) { log = "Could not run the command. Wait until Sage is ready, then try again."; return; }
     if (!r.ok) { log = r.output.trim() || `Could not ${kind} ${name}.`; return; }
     await refreshInstalled();
     store.toast(`${kind === "install" ? "Installed" : "Removed"} ${name}. Restarting Sage to load the change…`);

@@ -1,5 +1,7 @@
-// Themes = a full token set (see styles/tokens.css) plus an optional font. The default, Bauhaus print ("warm-paper" ids,
+// Themes = a full token set (see styles/tokens.css) plus an optional font. The default, Sage obsidian ("warm-paper" ids,
 // kept so saved choices still load), follows the system light/dark setting; every other theme sets all tokens. Meaning never rests on colour alone: components pair it with text.
+import { syncAppIcon } from "./appIcon.ts";
+
 export interface Theme { id: string; label: string; mode?: "light" | "dark"; tokens?: Record<string, string>; font?: string }
 
 type Palette = { paper: string; surface: string; ink: string; muted: string; line: string; accent: string; onAccent: string; hover: string; soft: string; block: string; blockSoft: string; prec: string; precSoft: string };
@@ -10,13 +12,13 @@ const t = (p: Palette): Record<string, string> => ({
 });
 
 export const THEMES: Theme[] = [
-  { id: "warm-paper", label: "Bauhaus (follows system)" },
-  { id: "warm-paper-light", label: "Bauhaus, light", mode: "light" },
-  { id: "warm-paper-dark", label: "Bauhaus, dark", mode: "dark" },
+  { id: "warm-paper", label: "Sage (follows system)" },
+  { id: "warm-paper-light", label: "Sage, light", mode: "light" },
+  { id: "warm-paper-dark", label: "Sage, obsidian", mode: "dark" },
   { id: "sage-green", label: "Sage green", mode: "light", tokens: { ...t({ paper: "#f6f3ed", surface: "#fffdf8", ink: "#262923", muted: "#62675d", line: "#dcd7cb", accent: "#355e48", onAccent: "#ffffff", hover: "#2a4c3a", soft: "#e1ebe2", block: "#a33a2a", blockSoft: "#f7e3de", prec: "#8a6312", precSoft: "#f5ecd7" }), "--side": "#eee9df", "--bubble": "#e4ebe3", "--reading": '"Sitka Text", Charter, Georgia, serif' } },
-  { id: "sepia", label: "Sepia", mode: "light", font: 'Georgia, "Iowan Old Style", serif', tokens: t({ paper: "#f3ead8", surface: "#fbf5e9", ink: "#3b2f22", muted: "#7a6a55", line: "#ddcfb6", accent: "#8a4b1f", onAccent: "#fbf5e9", hover: "#6f3c18", soft: "#efe0c8", block: "#9b2f22", blockSoft: "#f3d9d2", prec: "#7a5a12", precSoft: "#efe1bf" }) },
+  { id: "sepia", label: "Sepia", mode: "light", font: 'Georgia, "Iowan Old Style", serif', tokens: t({ paper: "#f3ead8", surface: "#fbf5e9", ink: "#3b2f22", muted: "#6a5a46", line: "#ddcfb6", accent: "#8a4b1f", onAccent: "#fbf5e9", hover: "#6f3c18", soft: "#efe0c8", block: "#9b2f22", blockSoft: "#f3d9d2", prec: "#7a5a12", precSoft: "#efe1bf" }) },
   { id: "snow", label: "Snow (clean light)", mode: "light", tokens: t({ paper: "#f7f8fa", surface: "#ffffff", ink: "#1d2330", muted: "#5d6677", line: "#dfe3ea", accent: "#2f5bd3", onAccent: "#ffffff", hover: "#2549ad", soft: "#e6edfc", block: "#b4232c", blockSoft: "#fbe4e5", prec: "#8a5a00", precSoft: "#fbefd5" }) },
-  { id: "solarized-light", label: "Solarized light", mode: "light", tokens: t({ paper: "#fdf6e3", surface: "#fffbee", ink: "#073642", muted: "#586e75", line: "#e4dcc3", accent: "#268bd2", onAccent: "#fdf6e3", hover: "#1f74b0", soft: "#e3eef3", block: "#dc322f", blockSoft: "#f8e1d6", prec: "#b58900", precSoft: "#f4ead0" }) },
+  { id: "solarized-light", label: "Solarized light", mode: "light", tokens: t({ paper: "#fdf6e3", surface: "#fffbee", ink: "#073642", muted: "#586e75", line: "#e4dcc3", accent: "#1a6fa8", onAccent: "#fdf6e3", hover: "#155a8a", soft: "#e3eef3", block: "#b3201f", blockSoft: "#f8e1d6", prec: "#7a5c00", precSoft: "#f4ead0" }) },
   { id: "lavender", label: "Lavender", mode: "light", tokens: t({ paper: "#f5f3fa", surface: "#fcfbff", ink: "#29243a", muted: "#666079", line: "#ddd8ea", accent: "#6b4fbb", onAccent: "#ffffff", hover: "#58409d", soft: "#ebe5f8", block: "#a8324a", blockSoft: "#f6e0e5", prec: "#8a5d00", precSoft: "#f5ead2" }) },
   { id: "forest", label: "Forest", mode: "dark", tokens: t({ paper: "#141c17", surface: "#1c2620", ink: "#e3ecdf", muted: "#9fb2a1", line: "#33443a", accent: "#7fcf95", onAccent: "#10261a", hover: "#9fe0b1", soft: "#24392b", block: "#f19a8b", blockSoft: "#41261f", prec: "#e4c56c", precSoft: "#3a3420" }) },
   { id: "midnight", label: "Midnight", mode: "dark", tokens: t({ paper: "#0f1420", surface: "#171e2e", ink: "#e4e9f4", muted: "#9aa6bf", line: "#2b3550", accent: "#8ab4ff", onAccent: "#0f1a33", hover: "#a9c7ff", soft: "#1f2b47", block: "#ff9a9a", blockSoft: "#3d2229", prec: "#f1cd78", precSoft: "#3a321f" }) },
@@ -36,6 +38,13 @@ export const registerTheme = (theme: Theme) => {
 };
 export const allThemes = () => THEMES.concat(extra);
 
+/** WCAG contrast ratio of two #rrggbb colours (1 to 21). */
+export function contrast(a: string, b: string) {
+  const lum = (h: string) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map(c => (c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0); };
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number];
+  return (x + 0.05) / (y + 0.05);
+}
+
 /** Layout and text preferences as CSS variables on <body> (applyTheme resets <html>'s inline style). */
 export function applyLayout(p: { chatWidth: string; textSize: number; lineHeight: string; font: string; replyFont: string; accent: string }) {
   const s = document.body.style;
@@ -53,6 +62,7 @@ export function applyLayout(p: { chatWidth: string; textSize: number; lineHeight
     s.setProperty("--accent-hover", `color-mix(in srgb, ${a} 82%, ${light ? "white" : "black"})`);
     s.setProperty("--accent-soft", `color-mix(in srgb, ${a} 16%, var(--paper))`);
   } else for (const k of ["--accent", "--on-accent", "--accent-hover", "--accent-soft", "--primary", "--on-primary"]) s.removeProperty(k);
+  syncAppIcon();
 }
 
 export function applyTheme(id: string) {
@@ -63,8 +73,35 @@ export function applyTheme(id: string) {
   if (theme.mode) root.style.colorScheme = theme.mode; // native parts (dropdown lists, scrollbars) follow the theme, not the system
   // Other themes: sidebar = paper, user bubble = accent-soft, reading text = their own font (only the default reads in
   // serif), primary buttons and highlights in their own accent colours, soft shadows, no paper grain.
-  const own = [["--side", "var(--paper)"], ["--bubble", "var(--accent-soft)"], ["--reading", "var(--font)"], ["--primary", "var(--accent)"], ["--on-primary", "var(--on-accent)"],
+  const own = [["--side", "var(--surface)"], ["--raised", "color-mix(in srgb, var(--ink) 5%, var(--surface))"], ["--bubble", "var(--accent-soft)"], ["--reading", "var(--font)"], ["--primary", "var(--accent)"], ["--on-primary", "var(--on-accent)"],
     ["--sun", "var(--prec)"], ["--lift", "0 10px 28px #0003"], ["--grain", "none"]] as const;
   if (theme.tokens) for (const [k, v] of own) if (!theme.tokens[k]) root.style.setProperty(k, v);
   if (theme.font) root.style.setProperty("--font", theme.font);
+  syncAppIcon();
+}
+
+/** Any CSS colour (a hex, var(), color-mix()) as #rrggbb, read back from the browser. */
+function hex(v: string) {
+  const el = document.createElement("i");
+  el.style.color = v; document.body.append(el);
+  const c = getComputedStyle(el).color; el.remove();
+  const n = (c.match(/[\d.]+/g) ?? []).map(Number), unit = c.startsWith("color(") ? 255 : 1; // color(srgb 0-1 …) from color-mix
+  return "#" + n.slice(0, 3).map(x => Math.round(x * unit).toString(16).padStart(2, "0")).join("");
+}
+/** A theme's colours for a generated page, in apps/sage/page-kit.ts THEMES order: page, sheet, ink, muted, line, accent,
+ *  accent tint, second accent. No theme: the one on screen now (the Generate box's "App theme"). */
+export function pagePalette(theme?: Theme) {
+  const css = getComputedStyle(document.documentElement);
+  const get = (k: string) => (theme ? theme.tokens?.[k] : css.getPropertyValue(k).trim()) ?? "";
+  const paper = get("--paper"), surface = get("--surface") || paper, accent = get("--accent");
+  const colors = [paper, surface, get("--ink"), get("--muted"), get("--line"), accent, get("--accent-soft") || `color-mix(in srgb, ${accent} 16%, ${surface})`, get("--block") || accent].map(hex);
+  return { colors, dark: contrast(colors[0]!, "#ffffff") > contrast(colors[0]!, "#000000") };
+}
+
+/** The app's colours and fonts for a Sage page in a frame that asks for them ({sage: "theme?"}): activity pages
+ *  (apps/sage/lesson.ts SUBMIT_HELPER) and generated study pages (apps/sage/page-kit.ts THEMED). */
+export function pageTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const vars = Object.fromEntries(["--paper", "--surface", "--ink", "--muted", "--line", "--accent", "--accent-soft", "--primary", "--on-primary", "--font", "--display", "--mono"].map(k => [k, css.getPropertyValue(k).trim()]).filter(([, v]) => v));
+  return { sage: "theme", vars, dark: matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light" };
 }

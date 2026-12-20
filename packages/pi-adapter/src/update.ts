@@ -1,4 +1,4 @@
-// `sage update` (owner M2: pin pi 1.5.0, user-triggered updates). Network only when the user runs update; startup is offline.
+// `sage update` (owner M2: pin pi 1.8.0, user-triggered updates). Network only when the user runs update; startup is offline.
 // Flow: install into a fresh install-<uuid> dir → validate exports → smoke → atomic switch of active.json (keeps `previous` for rollback).
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";

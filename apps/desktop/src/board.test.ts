@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { next, positions, prev, visibleAt, type Board } from "./lib/board.ts";
 
 const board: Board = {
@@ -26,4 +26,27 @@ describe("whiteboard helpers", () => {
     expect(prev(ps, ps[0]!)).toBeUndefined();
     expect(next(ps, ps[3]!)).toBeUndefined();
   });
+});
+
+test("inline maths renders for single letters and pairs, while prices stay text", async () => {
+  const { md } = await import("./lib/md.ts");
+  expect(md("hold $y$ fixed at $(1,2)$")).toContain("katex");
+  expect(md("hold $y$ fixed").match(/class="katex"/g)?.length).toBe(1);
+  expect(md("costs $500 and $200 today")).not.toContain("katex");
+  expect(md("| Debit ($) | Credit ($) |")).not.toContain("katex"); // money in a table heading, twice
+});
+
+test("whiteboard view plays teaching sections, not an answer about one question", async () => {
+  const { teachesSection } = await import("./lib/board.ts");
+  const clarify = "The key is that the question presents **two separate issues**.\n\n- The **tuna catch limit** concerns how many tuna are removed. ".repeat(6);
+  expect(teachesSection(clarify)).toBe(false);
+  expect(teachesSection(`## Commons\n\n${clarify}`)).toBe(true);
+});
+
+test("the bundled icon set is a small, offline set of drawable shapes", async () => {
+  const { ICONS, ICON_NAMES } = await import("../../sage/board-icons.ts");
+  expect(ICON_NAMES.length).toBeGreaterThan(200);
+  expect(ICON_NAMES.length).toBeLessThan(400);
+  expect(ICON_NAMES).toContain("trees");
+  for (const n of ICON_NAMES) expect(ICONS[n]).toMatch(/^<(path|circle|rect|line|polyline|polygon|ellipse)\b/);
 });

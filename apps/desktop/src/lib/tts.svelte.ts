@@ -6,6 +6,8 @@
 import { untrack } from "svelte";
 import { store, textOf } from "./store.svelte.ts";
 import type { Rec } from "./pi.ts";
+import { LANGS, langRuns, plain, speechText } from "./speech.ts";
+export { speechText };
 
 export const TTS_PRESETS = [
   { label: "Kokoro server", url: "http://localhost:8880/v1", model: "kokoro", apiVoice: "af_heart", voices: ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"] },
@@ -16,24 +18,10 @@ export const KOKORO_VOICES: [string, string][] = [
   ["af_heart", "Heart (US, female)"], ["af_bella", "Bella (US, female)"], ["af_nicole", "Nicole (US, female, soft)"], ["af_aoede", "Aoede (US, female)"],
   ["af_kore", "Kore (US, female)"], ["af_sarah", "Sarah (US, female)"], ["am_fenrir", "Fenrir (US, male)"], ["am_michael", "Michael (US, male)"], ["am_puck", "Puck (US, male)"],
   ["bf_emma", "Emma (UK, female)"], ["bf_isabella", "Isabella (UK, female)"], ["bm_george", "George (UK, male)"], ["bm_fable", "Fable (UK, male)"],
+  ["af_sky", "Sky (US, female)"], ["af_river", "River (US, female)"], ["am_adam", "Adam (US, male)"], ["am_liam", "Liam (US, male)"], ["am_eric", "Eric (US, male)"],
+  ["bf_alice", "Alice (UK, female)"], ["bf_lily", "Lily (UK, female)"], ["bm_daniel", "Daniel (UK, male)"], ["bm_lewis", "Lewis (UK, male)"],
 ];
 export const RATES =[0.75, 1, 1.15, 1.3, 1.5, 1.75, 2];
-
-/** Markdown → words worth saying: no markup, links as their text, code and display maths named, not spelled out. */
-export function speechText(md: string): string {
-  return md
-    .replace(/<!--[\s\S]*?(-->|$)/g, "")
-    .replace(/```[\s\S]*?(```|$)/g, "\n(code example)\n")
-    .replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g, "\n(formula)\n")
-    .replace(/\\\(|\\\)/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, "")
-    .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|[-*+]|\d+[.)])?[ \t]+/gm, "")
-    .replace(/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*$/gm, "")
-    .replace(/\|/g, ", ")
-    .replace(/[*_~`]+/g, "")
-    .replace(/[ \t]+/g, " ");
-}
 
 const seg = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "sentence" }) : null;
 /** Sentences to speak. While a reply streams (final = false), only text up to the last finished sentence counts. */
@@ -114,6 +102,7 @@ class Tts {
   private shown = "";                 // the sentence last scrolled into view
   private run = 0;                   // bumped to drop the speech in flight (seek, stop, speed change)
   private speaking = false;
+  private owner = 0;                 // the latest narrate() or loop(): only it may clear `speaking`
   private watching = false;
   private utter: SpeechSynthesisUtterance | null = null; // held so Chromium does not drop its end event
   private audio: HTMLAudioElement | null = null;
@@ -163,8 +152,10 @@ class Tts {
     const { spans, range } = locate(el, this.parts), sp = spans[this.i], p = this.parts[this.i] ?? "";
     const w = this.word ?? wordAt(p, this.off), at = letters(p).at;
     const a = sp ? sp[0] + at.filter(k => k < w[0]).length : 0, b = sp ? sp[0] + at.filter(k => k < w[1]).length : 0;
-    const r = sp && b > a && b <= sp[1] ? range(a, b).getClientRects()[0] : undefined;
-    if (!r) { caret.style.opacity = "0"; return; }
+    // A word with no letters ("—", "="), or one spoken differently from how it shows (maths): mark its sentence
+    // instead. A sentence not found on screen keeps the cursor where it was, so it never vanishes mid-reading.
+    const r = (sp && b > a && b <= sp[1] ? range(a, b).getClientRects()[0] : undefined) ?? (sp && sp[1] > sp[0] ? range(sp[0], sp[1]).getClientRects()[0] : undefined);
+    if (!r) { if (!caret.style.transform) caret.style.opacity = "0"; return; }
     const box = el.getBoundingClientRect();
     caret.style.cssText = `opacity:1;transform:translate(${r.left - box.left - 2}px,${r.top - box.top}px);width:${r.width + 4}px;height:${r.height}px`;
     // Bring each new sentence into view (not each word, so you can still scroll away while it reads).
@@ -194,11 +185,27 @@ class Tts {
     this.run++; this.cancel();
     if (!this.speaking && this.playing && !this.paused) void this.loop();
   }
+  /** Skip one word forward (+1) or back (-1), on into the next or previous sentence. */
+  skipWord(dir: 1 | -1) {
+    const words = (k: number) => [...(this.parts[k] ?? "").matchAll(/\S+/g)].map(m => m.index!);
+    const here = words(this.i), at = this.word?.[0] ?? this.off;
+    let k = 0;
+    here.forEach((s, j) => { if (s <= at) k = j; });
+    const j = k + dir;
+    if (j >= 0 && j < here.length) this.seek(this.i, here[j]!);
+    else if (dir > 0 && this.i + 1 < this.parts.length) this.seek(this.i + 1);
+    else if (dir < 0 && this.i > 0) this.seek(this.i - 1, words(this.i - 1).at(-1) ?? 0);
+  }
   /** Apply a new speed or volume now, not at the next sentence. */
   retune() {
     const p = store.prefs.tts;
     if (this.audio) { this.audio.playbackRate = p.rate; this.audio.volume = p.volume; }
     else if (this.speaking && this.key) { this.off = this.word?.[0] ?? this.off; this.run++; this.cancel(); } // system voice: carry on from the word at the new speed
+  }
+  /** The next reading speed in RATES (after the fastest, the slowest), applied now. Read aloud and the whiteboard share it. */
+  faster() {
+    const p = store.prefs.tts;
+    p.rate = RATES.find(r => r > p.rate) ?? RATES[0]!; store.savePrefs(); this.retune();
   }
   /** Say one line with the current settings (Settings → Try it). */
   async preview(text: string) { await this.narrate(text); }
@@ -210,9 +217,10 @@ class Tts {
   hush() { this.reset(); }
   async narrate(text: string, ahead: string[] = []) {
     this.reset();
-    const n = this.run;
+    const n = this.run, me = ++this.owner;
     this.speaking = true;
-    try { return await (store.prefs.tts.engine === "system" ? this.speak(text, n, () => {}) : this.play(text, ahead, n, () => {})); } finally { this.speaking = false; }
+    try { return await (store.prefs.tts.engine === "system" ? this.speak(text, n, () => {}) : this.play(text, ahead, n, () => {})); }
+    finally { if (this.owner === me) this.speaking = false; } // a line cut off by the next one leaves it "speaking"
   }
 
   private reset() {
@@ -245,6 +253,7 @@ class Tts {
   private async loop() {
     if (this.speaking) return;
     this.speaking = true;
+    const me = ++this.owner;
     try {
       while (this.playing && !this.paused) {
         this.advance();
@@ -259,7 +268,7 @@ class Tts {
         if (end < 0) { this.stop(); break; }
         this.i = end; this.off = 0;
       }
-    } finally { this.speaking = false; }
+    } finally { if (this.owner === me) this.speaking = false; }
   }
   private cancel() {
     if (hasSpeech()) speechSynthesis.cancel();
@@ -280,11 +289,27 @@ class Tts {
     });
     return ok ? this.i + 1 : -1;
   }
-  private speak(text: string, n: number, onWord: (c: number, len: number) => void) {
-    if (!hasSpeech()) { store.toast("This computer has no speech voices. Choose another voice in Settings → Read aloud.", "warning"); return Promise.resolve(false); }
+  /** Say `text` with this computer's voices: each language run (lib/speech.ts) with a voice for its language, in turn,
+   *  so "[Las]{lang=es} is right" says "Las" in Spanish (2026-12-13: "speak in different languages… like Spanish and
+   *  English"). Word positions are in `text`. */
+  private async speak(text: string, n: number, onWord: (c: number, len: number) => void) {
+    if (!hasSpeech()) { store.toast("This computer has no speech voices. Choose another voice in Settings → Read aloud.", "warning"); return false; }
+    for (const r of langRuns(text)) {
+      if (n !== this.run) return true; // moved or stopped meanwhile
+      if (!await this.speakRun(r.text, r.lang, n, (c, len) => onWord(r.at + c, len))) return false;
+    }
+    return true;
+  }
+  private missing = new Set<string>(); // languages this computer has no voice for: said once, then the chosen voice reads them
+  private speakRun(text: string, lang: string | undefined, n: number, onWord: (c: number, len: number) => void) {
     return new Promise<boolean>(res => {
       const p = store.prefs.tts, u = (this.utter = new SpeechSynthesisUtterance(text));
-      const v = this.voices.find(x => x.voiceURI === p.voice) ?? this.voices[0];
+      const own = lang ? this.voices.find(x => x.lang.toLowerCase().startsWith(LANGS[lang]!.bcp47)) : undefined;
+      if (lang && !own && !this.missing.has(lang)) {
+        this.missing.add(lang);
+        store.toast(`This computer has no ${new Intl.DisplayNames(["en"], { type: "language" }).of(lang) ?? lang} voice, so your voice reads it. Add one in Windows Settings → Time & language → Speech, or choose Kokoro in Settings → Read aloud.`, "warning");
+      }
+      const v = own || (this.voices.find(x => x.voiceURI === p.voice) ?? this.voices[0]);
       if (v) { u.voice = v; u.lang = v.lang; }
       u.rate = p.rate; u.pitch = p.pitch; u.volume = p.volume;
       u.onboundary = e => { if (e.name === "word" && n === this.run) onWord(e.charIndex, e.charLength || wordAt(text, e.charIndex)[1] - e.charIndex); };
@@ -310,6 +335,21 @@ class Tts {
     const id = ++this.jobN;
     return new Promise<string>((ok, fail) => { this.jobs.set(id, { ok, fail }); this.worker!.postMessage({ id, text, voice }); });
   }
+  /** The lines as one WAV file to keep (a listening recap): the chosen Kokoro or API voice; with system voices, which
+   *  cannot be recorded, the local Kokoro voice. `pause` adds that many seconds of silence after a line. */
+  async recordWav(lines: { text: string; pause?: number }[], progress: (done: number, seconds: number) => void = () => {}): Promise<Blob> {
+    const p = store.prefs.tts, rate = 24000, ctx = new OfflineAudioContext(1, 1, rate), parts: Float32Array[] = [];
+    for (const [i, l] of lines.entries()) {
+      const url = await (p.engine === "system" ? this.kokoro(l.text, p.kokoroVoice) : this.fetchAudio(l.text));
+      const audio = await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer()); // resampled to `rate`
+      if (p.engine === "system") URL.revokeObjectURL(url);
+      parts.push(audio.getChannelData(0), new Float32Array(Math.round(rate * (l.pause ?? 0.25))));
+      progress(i + 1, audio.duration + (l.pause ?? 0.25));
+    }
+    const all = new Float32Array(parts.reduce((n, x) => n + x.length, 0));
+    parts.reduce((at, x) => (all.set(x, at), at + x.length), 0);
+    return new Blob([wav(all, rate)], { type: "audio/wav" });
+  }
   private fetchAudio(text: string): Promise<string> {
     const p = store.prefs.tts, k = p.engine === "kokoro" ? `kokoro\n${p.kokoroVoice}\n${text}` : `${p.url}\n${p.model}\n${p.apiVoice}\n${text}`;
     let hit = this.cache.get(k);
@@ -317,7 +357,7 @@ class Tts {
     hit = p.engine === "kokoro" ? this.kokoro(text, p.kokoroVoice) : fetch(`${p.url.trim().replace(/\/+$/, "")}/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(p.key.trim() ? { Authorization: `Bearer ${p.key.trim()}` } : {}) },
-      body: JSON.stringify({ model: p.model, voice: p.apiVoice, input: text, response_format: "mp3" }),
+      body: JSON.stringify({ model: p.model, voice: p.apiVoice, input: plain(text), response_format: "mp3" }),
     }).then(async r => {
       if (!r.ok) throw new Error(`${r.status} ${(await r.text().catch(() => "")).slice(0, 160)}`);
       return URL.createObjectURL(await r.blob());
@@ -338,6 +378,7 @@ class Tts {
     }
     if (n !== this.run) return true;
     return new Promise<boolean>(res => {
+      this.audio?.pause(); // one voice at a time, whatever path started the last one
       const p = store.prefs.tts, a = (this.audio = new Audio(url));
       a.playbackRate = p.rate; a.volume = p.volume;
       // shortcut: these engines give no word timings, so the word is estimated from playback progress; upgrade if a provider returns timestamps.
@@ -356,3 +397,13 @@ class Tts {
 }
 
 export const tts = new Tts();
+
+/** Mono samples (-1…1) → a 16-bit PCM WAV file. */
+export function wav(samples: Float32Array, rate: number): ArrayBuffer {
+  const b = new DataView(new ArrayBuffer(44 + samples.length * 2)), str = (at: number, s: string) => [...s].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+  str(0, "RIFF"); b.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  str(36, "data"); b.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 0x7fff, true));
+  return b.buffer;
+}

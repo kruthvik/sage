@@ -50,14 +50,14 @@ None of these numbers has support in the corpus (S §4: *"No exact success thres
 | ED-02 | K independent checks per subskill: Cram / Learn / Accelerate | 2 / 3 / 2 | Learn's 3 matches v3's gate |
 | ED-03 | K under Speed up | 1 | |
 | ED-04 | Min distinct exposure families per subskill | 2 | |
-| ED-05 | **Tension:** with K=1 (Speed up), "K checks across ≥2 families" can't be satisfied | **changed:** families ≥ min(K, 2) | With K=1 the gate is still several observations, because required dimensions are claimed on different items. Ask. |
+| ED-05 | **Tension:** with K=1 (Speed up), "K checks across ≥2 families" can't be satisfied | **changed:** families ≥ min(K, 2) | With K=1 the gate is still several observations, because required dimensions are claimed on different items. Owner approved 2026-12-05. |
 | ED-06 | Required dimensions per mode | SPEC §10 table | |
 | ED-07 | Chunk word cap: Cram / Learn | 150 / 120 | |
 | ED-08 | Lexical-overlap cap, check vs chunk | ≤ 0.35 of the check's content-word 4-grams appear in the chunk | **new value**; spec gives no number |
 | ED-09 | Diagnostic cap: Cram / Accelerate | ≤6 items or ≤8 min / ≤12 min | |
 | ED-10 | Node check size: Cram / Learn / Accelerate / Speed up | 4–6 / 6–8 / 4 / 3 | |
 | ED-11 | Node check split this node / earlier | 60 / 40 | |
-| ED-12 | **Tension:** Prime "on" for Cram & Learn, but P2's benefit was procedural only, and Cram is time-boxed | **changed:** Prime only for procedural subskills (execution-type) in Cram/Learn; off otherwise | Research-aligned narrowing. Ask. |
+| ED-12 | **Tension:** Prime "on" for Cram & Learn, but P2's benefit was procedural only, and Cram is time-boxed | **changed:** Prime only for procedural subskills (execution-type) in Cram/Learn; off otherwise | Research-aligned narrowing. Owner approved 2026-12-05. |
 | ED-13 | Repair micro-loop cap | 5 min | |
 | ED-14 | Pace-notice threshold | projected > budget × 1.10 | |
 | ED-15 | Idle gap excluded from time on task | > 3 min | |
@@ -80,11 +80,7 @@ None of these numbers has support in the corpus (S §4: *"No exact success thres
 | ED-33 | Values for modes the approved rows don't name | Drill K = 1 (ED-02); chunk cap Drill / Accelerate 150 words (ED-07); Learn diagnostic ≤6 items / ≤8 min and Accelerate ≤12 items (ED-09); Drill node check 4 (ED-10) | found by the 2026-11-09 audit; owner approved 2026-11-09 |
 | ED-34 | Node-check retry and check level (rule, no new value) | A failed node check retests only the failed subskills; passed ones stay passed for that node. (a) A failed subskill needs a fresh independent practice pass before it's checked again. (b) Retry items come from families the subskill was never shown; cosmetic twins are aliased at intake. (c) Checks draw at the subskill's check level, the top practice difficulty (5 = exam blueprint demand, SPEC §9 / RM-24), and the gate needs one independent pass at that level. | owner 2026-11-11, after the ww1 eval (14 failed whole-node rechecks); tests in `packages/eval/test/nodecheck.test.ts` |
 
-### Awaiting owner approval
-
-| ID | Parameter | Proposed | Note |
-|---|---|---|---|
-| ED-30 | Plan-fit minutes (`pedagogy.config.ts`: `ITEM_MIN`, `CHUNK_MIN`, `CHECK_ITEM_MIN`, `RETRY_FACTOR`) | per independent item: recall/acquisition/selection/retention 1, explanation/execution 2, changed application 2.5; chunk 1.5; node-check item 1.5; retries ×1.2 | Only drives the plan-fit estimate and the planner's budget hint, never the gate. `eval/GATE_LOAD.md`: written-answer domains take 2–4× this in simulation. Recalibrate from the owner's real Cram session. |
+| ED-30 | Plan-fit minutes (`pedagogy.config.ts`: `ITEM_MIN`, `CHUNK_MIN`, `CHECK_ITEM_MIN`, `RETRY_FACTOR`; desktop tutor `apps/sage/cram.ts` `NODE_MIN_PRIOR`) | per independent item: recall/acquisition/selection/retention 1, explanation/execution 2, changed application 2.5; chunk 1.5; node-check item 1.5; retries **changed:** ×1.9 (was ×1.2); desktop tutor: 25 min per topic until the learner's own pace is measured | Owner approved 2026-12-05. Only drives time estimates, never the gate. ×1.9 = actual/estimate over 17 eval nodes (`eval/GATE_LOAD.md`); the one timed node in the owner's lessons took 23 min / 15 answers. Math ran 0.8–1.6×, written answers 2.5–4×: split by domain when more real lessons are timed. Pace is the learner's choice: estimates are shown, never acted on. |
 
 ## Not in the corpus
 

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { definePrompt } from "./prompts.ts";
+import { hostAction } from "./lesson.ts";
 
 export const builder = { on: false };
 export const themesDir = (home: string) => join(home, "themes");
@@ -55,7 +56,8 @@ export function builderFeatures(home: string) {
       builder.on = true;
       mkdirSync(themesDir(home), { recursive: true });
       ctx.ui.notify("Builder mode: Sage builds extensions, skills, prompt templates and themes. /build off to teach again.", "info");
-      api.sendUserMessage(args.trim() || "I want to build something for Sage. Ask me what, briefly, with a few ideas: a tool, a slash command, a skill, or an app theme.");
+      if (args.trim()) api.sendUserMessage(args.trim()); // the learner's own words
+      else hostAction(api, ctx, "Builder mode", "The learner wants to build something for Sage. Ask them what, briefly, with a few ideas: a tool, a slash command, a skill, or an app theme.");
     } });
   };
 }

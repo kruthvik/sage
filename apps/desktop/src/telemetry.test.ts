@@ -100,4 +100,4 @@ test("desktop reporting defaults on, preserves opt-out, and stays off in the bro
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
-});
+}, 20_000); // four cold module re-imports exceed the 5s default under full-suite load
