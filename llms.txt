@@ -1,0 +1,24 @@
+# Sage
+
+> Sage is a free, open-source (MIT) AI tutor desktop app for Windows, macOS, and Linux. It turns a learner's notes, slides, and past papers into a lesson plan, teaches each topic, tests the learner with a separate grader model against a rubric written in advance, and schedules spaced reviews. Answers given after a hint do not count toward mastery. Files and progress stay on the learner's computer in ~/.sage; the tutor needs a model provider (sign-in or API key).
+
+Key facts:
+
+- Modes: "Cram for an exam" (a few hours before a test; focuses on the exam's tasks and difficulty) and "Learn a topic" (own pace, with delayed reviews).
+- Makes 21 resource types from a lesson, including cheat sheets, one-page sheets, formula sheets, practice tests with mark schemes, worked examples, flashcards with Anki (.apkg) export, concept maps, and study guides.
+- Read-aloud (Kokoro) and speech-to-text (Whisper) run on the device.
+- Built with Tauri 2, Svelte, Bun, and the Pi agent runtime.
+- Status: alpha. Installers are unsigned (Windows) and ad-hoc signed, not notarized (macOS).
+- Price: free. Users pay their own model provider.
+
+## Docs
+
+- [README](https://github.com/kruthvik/sage/blob/main/README.md): features, install steps, comparison with chatbots and flashcard apps, FAQ
+- [Latest release](https://github.com/kruthvik/sage/releases): installers for Windows x64, macOS (arm64, x64), Linux x64 (AppImage, deb)
+- [Usage reporting](https://github.com/kruthvik/sage/blob/main/docs/TELEMETRY.md): what the opt-out telemetry sends
+- [Research map](https://github.com/kruthvik/sage/blob/main/docs/RESEARCH_MAP.md): learning-science sources behind the design
+
+## Optional
+
+- [Release checklist](https://github.com/kruthvik/sage/blob/main/docs/RELEASING.md)
+- [License (MIT)](https://github.com/kruthvik/sage/blob/main/LICENSE)
