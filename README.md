@@ -1,6 +1,6 @@
-# Sage: an open-source AI tutor for exam prep and self-study
+# Sage: open-source AI tutor for exam prep and self-study
 
-**Sage is a free, open-source AI tutor for Windows, macOS, and Linux. It turns your notes, slides, and past papers into a lesson plan, teaches each topic, and tests you with a separate grader. Only work you do without help counts toward mastery.**
+**Sage is a free, open-source AI tutor for Windows, macOS, and Linux. It turns notes, slides, and papers into dedicated lesson plans and activities, using an advanced mastery system and learning research to ensure understanding.**
 
 [Download Sage](https://github.com/kruthvik/sage/releases) · MIT license · Alpha · Updated December 2026
 
@@ -8,7 +8,7 @@
 
 ## What is Sage?
 
-Sage is a desktop study app that acts as a tutor, not a chat box. You give it a goal, such as "pass my chemistry final on Friday", and your study material. Sage makes a plan, teaches each topic, asks questions, grades your answers against a rubric, and brings old topics back days later. Your files and progress stay on your computer.
+Sage is a desktop study app that acts as a tutor. You give it a goal, such as "pass my chemistry final on Friday", and your study material. Sage makes a plan, teaches each topic, asks questions, grades your answers against a rubric, and brings old topics back days later. Your files and progress stay on your computer.
 
 Sage is for two kinds of learners:
 
@@ -26,12 +26,6 @@ Sage takes each topic through five steps:
 5. **Review.** Topics return days later. A correct answer at a later review is the evidence that you remember them.
 
 ![Sage lesson pane with a sample Moon lesson, four topics, and mastery criteria](docs/screenshots/lesson-plan.webp)
-
-### Why test and space instead of re-reading?
-
-Sage uses two of the study methods with the strongest evidence. In a review of ten common study techniques, Dunlosky et al. (2013) rated only two as "high utility": **practice testing** and **distributed (spaced) practice**. In Roediger and Karpicke (2006), students who tested themselves recalled **61%** of a passage one week later. Students who re-read it recalled **40%**. A meta-analysis of 317 experiments found that spacing study sessions improves long-term retention (Cepeda et al., 2006).
-
-Sources: Dunlosky, J. et al. (2013), *Psychological Science in the Public Interest* 14(1); Roediger, H. L. & Karpicke, J. D. (2006), *Psychological Science* 17(3); Cepeda, N. J. et al. (2006), *Psychological Bulletin* 132(3). More research notes are in [`docs/RESEARCH_MAP.md`](docs/RESEARCH_MAP.md). These studies describe the methods. They are not measurements of Sage.
 
 ## Features
 
